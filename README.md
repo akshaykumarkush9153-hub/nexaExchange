@@ -155,24 +155,22 @@ The image uses Node 24 on Alpine, builds with Turbopack and stores the SQLite da
 
 `compose.yaml` runs the app and Caddy together. Caddy obtains and renews a free HTTPS certificate; `./data` keeps the SQLite database on the VM's persistent boot volume. Oracle's Always Free compute tier can run this continuously, but account signup requires Oracle's identity/card verification.
 
-1. Create an Always Free Ubuntu VM with a public IP. Allow inbound TCP ports `80` and `443` in the OCI network security rules and the VM firewall.
+1. Create an Always Free Ubuntu VM with a public IP. Allow inbound TCP ports `80` and `443` in the OCI network security rules.
 2. Point a DNS `A` record at the VM's public IP. A free DuckDNS subdomain is sufficient.
-3. Copy this project to the VM and install Docker with the Compose plugin.
-4. Create `.env.production` in the project directory (keep this file private):
+3. Connect to the VM by SSH.
+4. Clone and run the bootstrap script:
    ```bash
-   umask 077
-   printf 'DOMAIN=%s\nAUTH_SECRET=%s\n' \
-     'your-subdomain.duckdns.org' \
-     "$(openssl rand -hex 48)" > .env.production
+   sudo apt-get update
+   sudo apt-get install -y git
+   git clone https://github.com/akshaykumarkush9153-hub/nexaExchange.git /tmp/nexaexchange-setup
+   sudo bash /tmp/nexaexchange-setup/scripts/oracle-setup.sh your-subdomain.duckdns.org
    ```
-5. Start the application:
-   ```bash
-   docker compose up -d --build
-   docker compose ps
-   ```
-6. Open `https://your-subdomain.duckdns.org`, register the owner account and install the PWA. The demo account is not seeded.
 
-For upgrades, run `docker compose up -d --build` from the updated project directory. Keep regular off-server copies of the in-app SQLite backup; a persistent VM disk does not replace backups.
+The script installs Docker and Compose, configures the firewall, generates `AUTH_SECRET`, starts the containers, and schedules a daily SQLite backup at 02:00. Backups stay in `data/backups` for 30 days; copy them off the server to protect against disk failure.
+
+Open `https://your-subdomain.duckdns.org`, register the owner account and install the PWA. The demo account is not seeded on a new production database.
+
+For upgrades, run `git -C /opt/nexaexchange pull --ff-only` and then `sudo docker compose -f /opt/nexaexchange/compose.yaml up -d --build`.
 
 ### Paid alternative: Render blueprint
 
