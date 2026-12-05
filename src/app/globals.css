@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-app), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-canvas: #f4f7f4;
+  --color-line: #e2e9e3;
+  --color-line-soft: #eef3ef;
+  --color-ink: #0b1f17;
+  --color-ink-soft: #4e6459;
+  --color-ink-mute: #7c9086;
+  --color-brand: #047857;
+  --color-brand-dark: #065f46;
+  --color-brand-deep: #052e24;
+  --color-brand-mist: #e7f5ee;
+
+  --shadow-card: 0 1px 2px rgba(6, 32, 24, 0.04), 0 12px 32px -20px rgba(6, 32, 24, 0.28);
+  --shadow-lift: 0 2px 4px rgba(6, 32, 24, 0.05), 0 24px 48px -24px rgba(6, 32, 24, 0.32);
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: #b8ecd6;
+  color: #052e24;
+}
+
+.nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Form controls */
+@layer components {
+  .input-base {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--color-line);
+    background: #ffffff;
+    padding: 0.62rem 0.85rem;
+    font-size: 0.9rem;
+    color: var(--color-ink);
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .input-base::placeholder {
+    color: var(--color-ink-mute);
+  }
+  .input-base:hover {
+    border-color: #cfdad3;
+  }
+  .input-base:focus {
+    outline: none;
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.14);
+  }
+  .input-base[aria-invalid="true"] {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
+  }
+
+  /* Tables */
+  .data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.875rem;
+  }
+  .data-table thead th {
+    text-align: left;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ink-soft);
+    padding: 0.7rem 0.9rem;
+    background: #f8faf9;
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  .data-table tbody td {
+    padding: 0.8rem 0.9rem;
+    border-bottom: 1px solid var(--color-line-soft);
+    vertical-align: middle;
+  }
+  .data-table tbody tr:hover {
+    background: #f9fbfa;
+  }
+  .data-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .cell-right {
+    text-align: right;
+  }
+  .cell-nowrap {
+    white-space: nowrap;
+  }
+}
+
+/* Compact scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c4d2ca transparent;
+}
+
+/* Print: receipts and reports */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  .print-root {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

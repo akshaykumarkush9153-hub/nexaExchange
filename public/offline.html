@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline · NexaExchange</title>
+    <meta name="theme-color" content="#052e24" />
+    <link rel="icon" href="/icons/icon-192.png" />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: #f4f7f4;
+        color: #0c1f17;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      .card {
+        width: min(420px, 100%);
+        background: #fff;
+        border: 1px solid #e2e9e3;
+        border-radius: 20px;
+        padding: 32px 28px;
+        text-align: center;
+        box-shadow: 0 18px 40px -28px rgba(4, 47, 36, 0.5);
+      }
+      .mark {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 16px;
+        border-radius: 18px;
+        background: linear-gradient(135deg, #0a4a37, #04241c);
+        display: grid;
+        place-items: center;
+        color: #9af0c8;
+        font-weight: 800;
+        font-size: 26px;
+      }
+      h1 { font-size: 20px; margin: 0 0 8px; }
+      p { margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: #5a6e64; }
+      button {
+        border: 0;
+        border-radius: 12px;
+        background: #047857;
+        color: #fff;
+        font-weight: 600;
+        font-size: 14px;
+        padding: 11px 22px;
+        cursor: pointer;
+      }
+      button:hover { background: #065f46; }
+      small { display: block; margin-top: 18px; font-size: 11px; color: #8c9b93; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="mark">⇄</div>
+      <h1>You are offline</h1>
+      <p>
+        NexaExchange needs a connection to load exchange records and cash balances. Check your network and try
+        again.
+      </p>
+      <button type="button" onclick="location.reload()">Try again</button>
+      <small>Smarter Exchanges. Better Business.</small>
+    </main>
+  </body>
+</html>

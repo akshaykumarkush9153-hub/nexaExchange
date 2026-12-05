@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: nexaexchange
+    runtime: docker
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: NEXA_DB_PATH
+        value: /data/nexaexchange.db
+      - key: NEXA_DISABLE_SEED
+        value: "1"
+    disk:
+      name: nexaexchange-data
+      mountPath: /data
+      sizeGB: 1

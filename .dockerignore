@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.gitignore
+data
+.test-artifacts
+*.log
+scripts
+Dockerfile
+.dockerignore
+render.yaml
+README.md
