@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Database, Download, FileJson, RotateCcw, ShieldAlert, Upload } from "lucide-react";
+import { Download, FileJson, RotateCcw, ShieldAlert, Upload } from "lucide-react";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
@@ -81,15 +81,12 @@ export function DataPanel({ demoTransactionCount }: { demoTransactionCount: numb
     <div className="space-y-5">
       <div>
         <p className="text-xs leading-relaxed text-ink-soft">
-          Download a full copy of your business data. The JSON backup restores into any NexaExchange account;
-          the SQLite file is a complete database snapshot you can keep offline.
+          Download a full copy of your business data. The JSON backup can be restored into any
+          NexaExchange account and opened in any text editor.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <a href="/api/backup/json" download className={downloadClass}>
             <FileJson size={15} /> Download JSON backup
-          </a>
-          <a href="/api/backup/db" download className={downloadClass}>
-            <Database size={15} /> Download SQLite database
           </a>
         </div>
       </div>

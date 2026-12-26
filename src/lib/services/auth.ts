@@ -4,7 +4,7 @@ import { cache } from "react";
 import { getDb, newId, nowIso, withTransaction } from "@/lib/db";
 import type { SettingsRow, SessionUser, UserRow } from "@/lib/types";
 import { getCurrentUser } from "@/lib/session";
-import { getSettingsForUser } from "./settings";
+import { ensureSettingsInTransaction, getSettingsForUser } from "./settings";
 
 const BCRYPT_ROUNDS = 12;
 
@@ -44,7 +44,7 @@ export async function requireUser(): Promise<SessionUser> {
 export const requireUserWithSettings = cache(
   async (): Promise<{ user: SessionUser; settings: SettingsRow }> => {
     const user = await requireUser();
-    return { user, settings: getSettingsForUser(user.id) };
+    return { user, settings: await getSettingsForUser(user.id) };
   }
 );
 
@@ -56,10 +56,10 @@ export interface RegisterInput {
   recoveryPhrase: string;
 }
 
-export function registerOwner(input: RegisterInput): SessionUser {
-  const db = getDb();
+export async function registerOwner(input: RegisterInput): Promise<SessionUser> {
   const email = normalizeEmail(input.email);
-  if (db.prepare("SELECT id FROM users WHERE email = ?").get(email)) {
+  const existing = await getDb().prepare("SELECT id FROM users WHERE email = ?").get(email);
+  if (existing) {
     throw new AuthError("An account with this email already exists.");
   }
   const userId = newId("usr");
@@ -67,42 +67,47 @@ export function registerOwner(input: RegisterInput): SessionUser {
   const recovery = normalizePhrase(input.recoveryPhrase);
   if (recovery.length < 6) throw new AuthError("Recovery phrase must be at least 6 characters.");
 
-  withTransaction(() => {
-    db.prepare(
-      `INSERT INTO users (id, email, password_hash, name, recovery_hash, is_demo, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
-    ).run(
-      userId,
-      email,
-      hashPassword(input.password),
-      input.name.trim(),
-      bcrypt.hashSync(recovery, 10),
-      now,
-      now
-    );
-    getSettingsForUser(userId);
-    db.prepare(
-      `UPDATE business_settings SET business_name = ?, updated_at = ? WHERE user_id = ?`
-    ).run(input.businessName.trim() || "NexaExchange Business", now, userId);
+  await withTransaction(async (db) => {
+    await db
+      .prepare(
+        `INSERT INTO users (id, email, password_hash, name, recovery_hash, is_demo, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
+      )
+      .run(
+        userId,
+        email,
+        hashPassword(input.password),
+        input.name.trim(),
+        bcrypt.hashSync(recovery, 10),
+        now,
+        now
+      );
+    await ensureSettingsInTransaction(db, userId);
+    await db
+      .prepare(`UPDATE business_settings SET business_name = ?, updated_at = ? WHERE user_id = ?`)
+      .run(input.businessName.trim() || "NexaExchange Business", now, userId);
   });
 
   return { id: userId, email, name: input.name.trim(), isDemo: false };
 }
 
-export function authenticate(email: string, password: string): SessionUser {
-  const db = getDb();
-  const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizeEmail(email)) as
-    | UserRow
-    | undefined;
+export async function authenticate(email: string, password: string): Promise<SessionUser> {
+  const row = await getDb()
+    .prepare("SELECT * FROM users WHERE email = ?")
+    .get<UserRow>(normalizeEmail(email));
   if (!row || !verifyPassword(password, row.password_hash)) {
     throw new AuthError("Incorrect email or password.");
   }
   return { id: row.id, email: row.email, name: row.name, isDemo: row.is_demo === 1 };
 }
 
-export function changePassword(userId: string, currentPassword: string, newPassword: string): void {
+export async function changePassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
   const db = getDb();
-  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
+  const row = await db.prepare("SELECT * FROM users WHERE id = ?").get<UserRow>(userId);
   if (!row) throw new AuthError("Account not found.");
   if (!verifyPassword(currentPassword, row.password_hash)) {
     throw new AuthError("Current password is incorrect.");
@@ -110,48 +115,52 @@ export function changePassword(userId: string, currentPassword: string, newPassw
   if (currentPassword === newPassword) {
     throw new AuthError("New password must be different from the current password.");
   }
-  db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(
-    hashPassword(newPassword),
-    nowIso(),
-    userId
-  );
-  db.prepare(
-    `INSERT INTO audit_logs (id, user_id, entity_type, entity_id, action, details, created_at)
-     VALUES (?, ?, 'account', ?, 'password_changed', '{}', ?)`
-  ).run(newId("audit"), userId, userId, nowIso());
+  const now = nowIso();
+  await db
+    .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+    .run(hashPassword(newPassword), now, userId);
+  await db
+    .prepare(
+      `INSERT INTO audit_logs (id, user_id, entity_type, entity_id, action, details, created_at)
+       VALUES (?, ?, 'account', ?, 'password_changed', '{}', ?)`
+    )
+    .run(newId("audit"), userId, userId, now);
 }
 
-export function resetPasswordWithRecovery(
+export async function resetPasswordWithRecovery(
   email: string,
   recoveryPhrase: string,
   newPassword: string
-): void {
+): Promise<void> {
   const db = getDb();
-  const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizeEmail(email)) as
-    | UserRow
-    | undefined;
+  const row = await db
+    .prepare("SELECT * FROM users WHERE email = ?")
+    .get<UserRow>(normalizeEmail(email));
   if (!row) throw new AuthError("No account was found for this email.");
   if (!row.recovery_hash) {
-    throw new AuthError("This account has no recovery phrase configured. Ask the account owner to reset it from Settings.");
+    throw new AuthError(
+      "This account has no recovery phrase configured. Ask the account owner to reset it from Settings."
+    );
   }
   if (!verifyPassword(normalizePhrase(recoveryPhrase), row.recovery_hash)) {
     throw new AuthError("The recovery phrase is incorrect.");
   }
-  db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(
-    hashPassword(newPassword),
-    nowIso(),
-    row.id
-  );
-  db.prepare(
-    `INSERT INTO audit_logs (id, user_id, entity_type, entity_id, action, details, created_at)
-     VALUES (?, ?, 'account', ?, 'password_reset', '{}', ?)`
-  ).run(newId("audit"), row.id, row.id, nowIso());
+  const now = nowIso();
+  await db
+    .prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+    .run(hashPassword(newPassword), now, row.id);
+  await db
+    .prepare(
+      `INSERT INTO audit_logs (id, user_id, entity_type, entity_id, action, details, created_at)
+       VALUES (?, ?, 'account', ?, 'password_reset', '{}', ?)`
+    )
+    .run(newId("audit"), row.id, row.id, now);
 }
 
-export function setRecoveryPhrase(userId: string, phrase: string): void {
+export async function setRecoveryPhrase(userId: string, phrase: string): Promise<void> {
   const normalized = normalizePhrase(phrase);
   if (normalized.length < 6) throw new AuthError("Recovery phrase must be at least 6 characters.");
-  getDb()
+  await getDb()
     .prepare("UPDATE users SET recovery_hash = ?, updated_at = ? WHERE id = ?")
     .run(bcrypt.hashSync(normalized, 10), nowIso(), userId);
 }

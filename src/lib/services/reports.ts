@@ -1,8 +1,10 @@
 import { getDb } from "@/lib/db";
 import { formatKeyLabel, isoWeekKey, isoWeekStartKey, addDaysToKey } from "@/lib/dates";
 import { expenseToInrMinor } from "@/lib/finance";
-import { formatMoney, formatRate, formatDate, formatDayKey, formatMonthYear } from "@/lib/format";
+import { formatCurrency, formatMoney, formatRate, formatDate, formatDayKey, formatMonthYear } from "@/lib/format";
 import type { Currency } from "@/lib/constants";
+import { transactionDisplay } from "@/lib/transaction-display";
+import type { DailyClosingRow, TransactionRow } from "@/lib/types";
 import { listExpenses } from "./expenses";
 import { getSettingsForUser } from "./settings";
 
@@ -16,7 +18,12 @@ export type ReportType =
   | "expense"
   | "cash-npr"
   | "cash-inr"
-  | "profit";
+  | "profit"
+  | "daily-closing"
+  | "cash-reconciliation"
+  | "currency-wise"
+  | "profit-loss"
+  | "transaction";
 
 export interface ReportColumn {
   key: string;
@@ -52,6 +59,11 @@ const REPORT_TITLES: Record<ReportType, string> = {
   "cash-npr": "NPR Cash Report",
   "cash-inr": "INR Cash Report",
   profit: "Business Profit Report",
+  "daily-closing": "Daily Closing Report",
+  "cash-reconciliation": "Cash Reconciliation Report",
+  "currency-wise": "Currency-wise Report",
+  "profit-loss": "Profit and Loss Statement",
+  transaction: "Transaction Report",
 };
 
 export const REPORT_OPTIONS: { value: ReportType; label: string }[] = [
@@ -65,6 +77,11 @@ export const REPORT_OPTIONS: { value: ReportType; label: string }[] = [
   { value: "cash-npr", label: "NPR cash" },
   { value: "cash-inr", label: "INR cash" },
   { value: "profit", label: "Business profit" },
+  { value: "profit-loss", label: "Profit & loss statement" },
+  { value: "currency-wise", label: "Currency-wise" },
+  { value: "transaction", label: "Transactions" },
+  { value: "daily-closing", label: "Daily closing" },
+  { value: "cash-reconciliation", label: "Cash reconciliation" },
 ];
 
 interface GroupRow {
@@ -76,7 +93,12 @@ interface GroupRow {
   paid: number;
 }
 
-function groupedTotals(userId: string, fromKey: string, toKey: string, bucketExpr: string): GroupRow[] {
+async function groupedTotals(
+  userId: string,
+  fromKey: string,
+  toKey: string,
+  bucketExpr: string
+): Promise<GroupRow[]> {
   return getDb()
     .prepare(
       `SELECT ${bucketExpr} AS bucket, COUNT(*) AS count,
@@ -88,20 +110,20 @@ function groupedTotals(userId: string, fromKey: string, toKey: string, bucketExp
        WHERE user_id = ? AND status = 'completed' AND day_key >= ? AND day_key <= ?
        GROUP BY bucket ORDER BY bucket ASC`
     )
-    .all(userId, fromKey, toKey) as unknown as GroupRow[];
+    .all<GroupRow>(userId, fromKey, toKey);
 }
 
 function money(minor: number, precision: number): string {
   return formatMoney(minor, "INR", precision);
 }
 
-export function buildReport(
+export async function buildReport(
   userId: string,
   type: ReportType,
   fromKey: string,
   toKey: string
-): ReportData {
-  const settings = getSettingsForUser(userId);
+): Promise<ReportData> {
+  const settings = await getSettingsForUser(userId);
   const precision = settings.currency_precision;
   const rate = settings.default_rate;
   const db = getDb();
@@ -128,7 +150,7 @@ export function buildReport(
           : type === "monthly"
             ? "month_key"
             : "substr(month_key, 1, 4)";
-      const rows = groupedTotals(userId, fromKey, toKey, bucketExpr);
+      const rows = await groupedTotals(userId, fromKey, toKey, bucketExpr);
       let total = { count: 0, npr: 0, gross: 0, commission: 0, paid: 0 };
       const tableRows = rows.map((row) => {
         total = {
@@ -175,7 +197,7 @@ export function buildReport(
       break;
     }
     case "weekly": {
-      const daily = groupedTotals(userId, fromKey, toKey, "day_key");
+      const daily = await groupedTotals(userId, fromKey, toKey, "day_key");
       const weeks = new Map<string, GroupRow & { weekStart: string }>();
       for (const row of daily) {
         const weekKey = isoWeekKey(row.bucket);
@@ -235,29 +257,29 @@ export function buildReport(
       break;
     }
     case "customer": {
-      const rows = db
+      const rows = await db
         .prepare(
-          `SELECT customer_id AS customerId, customer_name AS name, customer_phone AS phone,
+          `SELECT MAX(customer_id) AS "customerId", MAX(customer_name) AS name, MAX(customer_phone) AS phone,
             COUNT(*) AS count,
             COALESCE(SUM(npr_minor), 0) AS npr,
             COALESCE(SUM(actual_paid_minor), 0) AS paid,
             COALESCE(SUM(commission_inr_minor), 0) AS commission,
-            MAX(occurred_at) AS lastAt
+            MAX(occurred_at) AS "lastAt"
            FROM transactions
            WHERE user_id = ? AND status = 'completed' AND day_key >= ? AND day_key <= ?
            GROUP BY COALESCE(customer_id, 'guest:' || customer_name || ':' || customer_phone)
            ORDER BY npr DESC`
         )
-        .all(userId, fromKey, toKey) as unknown as {
-        customerId: string | null;
-        name: string;
-        phone: string;
-        count: number;
-        npr: number;
-        paid: number;
-        commission: number;
-        lastAt: string;
-      }[];
+        .all<{
+          customerId: string | null;
+          name: string;
+          phone: string;
+          count: number;
+          npr: number;
+          paid: number;
+          commission: number;
+          lastAt: string;
+        }>(userId, fromKey, toKey);
       base.tables.push({
         columns: [
           { key: "name", label: "Customer" },
@@ -281,23 +303,23 @@ export function buildReport(
       break;
     }
     case "commission": {
-      const rows = db
+      const rows = await db
         .prepare(
-          `SELECT id, occurred_at AS occurredAt, customer_name AS name, npr_minor AS npr,
-            rate, customer_rate AS customerRate, commission_inr_minor AS commission
+          `SELECT id, occurred_at AS "occurredAt", customer_name AS name, npr_minor AS npr,
+            rate, customer_rate AS "customerRate", commission_inr_minor AS commission
            FROM transactions
            WHERE user_id = ? AND status = 'completed' AND day_key >= ? AND day_key <= ?
            ORDER BY occurred_at ASC`
         )
-        .all(userId, fromKey, toKey) as unknown as {
-        id: string;
-        occurredAt: string;
-        name: string;
-        npr: number;
-        rate: string;
-        customerRate: string;
-        commission: number;
-      }[];
+        .all<{
+          id: string;
+          occurredAt: string;
+          name: string;
+          npr: number;
+          rate: string;
+          customerRate: string;
+          commission: number;
+        }>(userId, fromKey, toKey);
       let totalCommission = 0;
       const tableRows = rows.map((row) => {
         totalCommission += row.commission;
@@ -335,7 +357,7 @@ export function buildReport(
       break;
     }
     case "expense": {
-      const expenses = listExpenses(userId, { fromKey, toKey });
+      const expenses = await listExpenses(userId, { fromKey, toKey });
       const byCategory = new Map<string, { count: number; inr: number }>();
       let totalInr = 0;
       for (const expense of expenses) {
@@ -394,28 +416,28 @@ export function buildReport(
       const currency: Currency = type === "cash-npr" ? "NPR" : "INR";
       const openingSettings =
         currency === "NPR" ? settings.opening_npr_minor : settings.opening_inr_minor;
-      const before = db
+      const before = await db
         .prepare(
           `SELECT direction, COALESCE(SUM(amount_minor), 0) AS total
            FROM cash_movements WHERE user_id = ? AND currency = ? AND day_key < ?
            GROUP BY direction`
         )
-        .all(userId, currency, fromKey) as unknown as { direction: "in" | "out"; total: number }[];
+        .all<{ direction: "in" | "out"; total: number }>(userId, currency, fromKey);
       let opening = openingSettings;
       for (const row of before) opening += row.direction === "in" ? row.total : -row.total;
 
-      const inRange = db
+      const inRange = await db
         .prepare(
           `SELECT direction, source, COALESCE(SUM(amount_minor), 0) AS total
            FROM cash_movements
            WHERE user_id = ? AND currency = ? AND day_key >= ? AND day_key <= ?
            GROUP BY direction, source`
         )
-        .all(userId, currency, fromKey, toKey) as unknown as {
-        direction: "in" | "out";
-        source: string;
-        total: number;
-      }[];
+        .all<{
+          direction: "in" | "out";
+          source: string;
+          total: number;
+        }>(userId, currency, fromKey, toKey);
       const totals = { txnIn: 0, txnOut: 0, manualIn: 0, manualOut: 0 };
       for (const row of inRange) {
         if (row.source === "transaction") {
@@ -456,22 +478,22 @@ export function buildReport(
         ],
       });
 
-      const movements = db
+      const movements = await db
         .prepare(
-          `SELECT occurred_at AS occurredAt, direction, source, amount_minor AS amount,
+          `SELECT occurred_at AS "occurredAt", direction, source, amount_minor AS amount,
             reason, notes
            FROM cash_movements
            WHERE user_id = ? AND currency = ? AND day_key >= ? AND day_key <= ?
            ORDER BY occurred_at ASC`
         )
-        .all(userId, currency, fromKey, toKey) as unknown as {
-        occurredAt: string;
-        direction: "in" | "out";
-        source: string;
-        amount: number;
-        reason: string;
-        notes: string;
-      }[];
+        .all<{
+          occurredAt: string;
+          direction: "in" | "out";
+          source: string;
+          amount: number;
+          reason: string;
+          notes: string;
+        }>(userId, currency, fromKey, toKey);
       base.tables.push({
         title: "Cash movements",
         columns: [
@@ -494,14 +516,14 @@ export function buildReport(
       break;
     }
     case "profit": {
-      const rows = groupedTotals(userId, fromKey, toKey, "month_key");
-      const expenseRows = db
+      const rows = await groupedTotals(userId, fromKey, toKey, "month_key");
+      const expenseRows = await db
         .prepare(
-          `SELECT month_key AS monthKey, currency, COALESCE(SUM(amount_minor), 0) AS total
+          `SELECT month_key AS "monthKey", currency, COALESCE(SUM(amount_minor), 0) AS total
            FROM expenses WHERE user_id = ? AND day_key >= ? AND day_key <= ?
            GROUP BY month_key, currency`
         )
-        .all(userId, fromKey, toKey) as unknown as { monthKey: string; currency: Currency; total: number }[];
+        .all<{ monthKey: string; currency: Currency; total: number }>(userId, fromKey, toKey);
       const expenseMap = new Map<string, number>();
       for (const row of expenseRows) {
         expenseMap.set(row.monthKey, (expenseMap.get(row.monthKey) ?? 0) + expenseToInrMinor(row.total, row.currency, rate));
@@ -545,6 +567,387 @@ export function buildReport(
         rows: tableRows,
       });
       base.notes.push("Net profit = gross commission − operating expenses (INR equivalent).");
+      break;
+    }
+    case "profit-loss": {
+      const totals = await groupedTotals(userId, fromKey, toKey, "'all'");
+      const rows = totals[0] ?? { bucket: "all", count: 0, npr: 0, gross: 0, commission: 0, paid: 0 };
+      const expenses = await listExpenses(userId, { fromKey, toKey });
+      const byCategory = new Map<string, number>();
+      let totalExpense = 0;
+      for (const expense of expenses) {
+        totalExpense += expense.inr_equivalent_minor;
+        byCategory.set(expense.category, (byCategory.get(expense.category) ?? 0) + expense.inr_equivalent_minor);
+      }
+      const net = rows.commission - totalExpense;
+      const margin = rows.commission > 0 ? (net / rows.commission) * 100 : 0;
+      const statement: Record<string, string | number>[] = [
+        { line: "Gross commission earned", amount: money(rows.commission, precision) },
+        ...Array.from(byCategory.entries())
+          .sort((a, b) => b[1] - a[1])
+          .map(([category, amount]) => ({
+            line: `Expense · ${category}`,
+            amount: `− ${money(amount, precision)}`,
+          })),
+        { line: "Total operating expenses", amount: `− ${money(totalExpense, precision)}` },
+        { line: "Net profit", amount: money(net, precision) },
+      ];
+      base.tables.push({
+        title: "Profit & loss statement",
+        columns: [
+          { key: "line", label: "Line item" },
+          { key: "amount", label: "Amount (INR)", align: "right" },
+        ],
+        rows: statement,
+      });
+
+      const months = await groupedTotals(userId, fromKey, toKey, "month_key");
+      const expenseRows = await db
+        .prepare(
+          `SELECT month_key AS "monthKey", currency, COALESCE(SUM(amount_minor), 0) AS total
+           FROM expenses WHERE user_id = ? AND day_key >= ? AND day_key <= ?
+           GROUP BY month_key, currency`
+        )
+        .all<{ monthKey: string; currency: Currency; total: number }>(userId, fromKey, toKey);
+      const expenseMap = new Map<string, number>();
+      for (const row of expenseRows) {
+        expenseMap.set(
+          row.monthKey,
+          (expenseMap.get(row.monthKey) ?? 0) + expenseToInrMinor(row.total, row.currency, rate)
+        );
+      }
+      const monthRows = months.map((row) => {
+        const expense = expenseMap.get(row.bucket) ?? 0;
+        const monthNet = row.commission - expense;
+        const monthMargin = row.commission > 0 ? (monthNet / row.commission) * 100 : 0;
+        return {
+          month: formatMonthYear(row.bucket),
+          commission: money(row.commission, precision),
+          expense: money(expense, precision),
+          net: money(monthNet, precision),
+          margin: `${monthMargin.toFixed(1)}%`,
+        };
+      });
+      monthRows.push({
+        month: "Total",
+        commission: money(rows.commission, precision),
+        expense: money(totalExpense, precision),
+        net: money(net, precision),
+        margin: `${margin.toFixed(1)}%`,
+      });
+      base.tables.push({
+        title: "Monthly breakdown",
+        columns: [
+          { key: "month", label: "Month" },
+          { key: "commission", label: "Commission", align: "right" },
+          { key: "expense", label: "Expenses", align: "right" },
+          { key: "net", label: "Net profit", align: "right" },
+          { key: "margin", label: "Net margin", align: "right" },
+        ],
+        rows: monthRows,
+      });
+      base.notes.push(
+        "Net profit = gross commission − operating expenses. Pending, partially paid, cancelled and refunded exchanges are excluded."
+      );
+      break;
+    }
+    case "currency-wise": {
+      const rows = await db
+        .prepare(
+          `SELECT from_currency AS "fromCurrency", to_currency AS "toCurrency", COUNT(*) AS count,
+            COALESCE(SUM(COALESCE(from_minor, npr_minor)), 0) AS "fromTotal",
+            COALESCE(SUM(COALESCE(to_gross_minor, gross_inr_minor)), 0) AS "grossTotal",
+            COALESCE(SUM(COALESCE(commission_to_minor, commission_inr_minor)), 0) AS "commissionTotal",
+            COALESCE(SUM(COALESCE(to_actual_paid_minor, actual_paid_minor)), 0) AS "paidTotal",
+            COALESCE(SUM(commission_inr_minor), 0) AS "commissionInrTotal"
+           FROM transactions
+           WHERE user_id = ? AND status = 'completed' AND day_key >= ? AND day_key <= ?
+           GROUP BY from_currency, to_currency ORDER BY count DESC`
+        )
+        .all<{
+          fromCurrency: string;
+          toCurrency: string;
+          count: number;
+          fromTotal: number;
+          grossTotal: number;
+          commissionTotal: number;
+          paidTotal: number;
+          commissionInrTotal: number;
+        }>(userId, fromKey, toKey);
+      base.tables.push({
+        columns: [
+          { key: "pair", label: "Currency pair" },
+          { key: "txns", label: "Txns", align: "right" },
+          { key: "received", label: "Received", align: "right" },
+          { key: "gross", label: "Gross paid out", align: "right" },
+          { key: "commission", label: "Commission", align: "right" },
+          { key: "paid", label: "Actual paid", align: "right" },
+          { key: "commissionInr", label: "Commission (INR eq.)", align: "right" },
+        ],
+        rows: rows.map((row) => ({
+          pair: `${row.fromCurrency} → ${row.toCurrency}`,
+          txns: row.count,
+          received: formatCurrency(row.fromTotal, row.fromCurrency, precision),
+          gross: formatCurrency(row.grossTotal, row.toCurrency, precision),
+          commission: formatCurrency(row.commissionTotal, row.toCurrency, precision),
+          paid: formatCurrency(row.paidTotal, row.toCurrency, precision),
+          commissionInr: money(row.commissionInrTotal, precision),
+        })),
+      });
+      base.notes.push("Amounts are shown in each pair's own currencies. Commission (INR eq.) is valued in INR for comparison.");
+      break;
+    }
+    case "transaction": {
+      const rows = await db
+        .prepare(
+          `SELECT * FROM transactions
+           WHERE user_id = ? AND day_key >= ? AND day_key <= ?
+           ORDER BY occurred_at DESC, created_at DESC`
+        )
+        .all<TransactionRow>(userId, fromKey, toKey);
+      base.tables.push({
+        columns: [
+          { key: "id", label: "Transaction ID" },
+          { key: "date", label: "Date" },
+          { key: "receipt", label: "Receipt" },
+          { key: "customer", label: "Customer" },
+          { key: "pair", label: "Pair" },
+          { key: "received", label: "Received", align: "right" },
+          { key: "rate", label: "Market rate", align: "right" },
+          { key: "method", label: "Commission method" },
+          { key: "commission", label: "Commission", align: "right" },
+          { key: "paid", label: "Paid out", align: "right" },
+          { key: "status", label: "Status" },
+          { key: "payment", label: "Payment" },
+        ],
+        rows: rows.map((txn) => {
+          const d = transactionDisplay(txn);
+          const method =
+            d.commissionMethod === "percentage"
+              ? `${d.commissionPercent ?? "0"}% deduction`
+              : `Batta @ ${formatRate(d.businessRate)}`;
+          return {
+            id: txn.id,
+            date: formatDate(txn.occurred_at),
+            receipt: txn.receipt_no,
+            customer: txn.customer_name || "Walk-in",
+            pair: `${d.fromCurrency} → ${d.toCurrency}`,
+            received: formatCurrency(d.fromMinor, d.fromCurrency, precision),
+            rate: formatRate(d.marketRate),
+            method,
+            commission: formatCurrency(d.commissionToMinor, d.toCurrency, precision),
+            paid: formatCurrency(d.actualPaidToMinor, d.toCurrency, precision),
+            status: txn.status,
+            payment: txn.payment_method,
+          };
+        }),
+      });
+      base.notes.push("Includes every transaction status recorded in the selected range.");
+      break;
+    }
+    case "daily-closing": {
+      const closings = await db
+        .prepare(
+          `SELECT * FROM daily_closings WHERE user_id = ? AND close_date >= ? AND close_date <= ?
+           ORDER BY close_date ASC`
+        )
+        .all<DailyClosingRow>(userId, fromKey, toKey);
+      base.tables.push({
+        columns: [
+          { key: "date", label: "Business day" },
+          { key: "status", label: "Status" },
+          { key: "txns", label: "Txns", align: "right" },
+          { key: "commission", label: "Commission", align: "right" },
+          { key: "expenses", label: "Expenses", align: "right" },
+          { key: "net", label: "Net profit", align: "right" },
+          { key: "expNpr", label: "Expected NPR", align: "right" },
+          { key: "actNpr", label: "Counted NPR", align: "right" },
+          { key: "diffNpr", label: "Diff NPR", align: "right" },
+          { key: "expInr", label: "Expected INR", align: "right" },
+          { key: "actInr", label: "Counted INR", align: "right" },
+          { key: "diffInr", label: "Diff INR", align: "right" },
+          { key: "closedBy", label: "Closed by" },
+          { key: "notes", label: "Notes" },
+        ],
+        rows: closings.map((row) => {
+          let parsed: { totals?: { count?: number; commissionInrMinor?: number }; expenseInrMinor?: number; netProfitInrMinor?: number } = {};
+          try {
+            parsed = JSON.parse(row.snapshot);
+          } catch {
+            parsed = {};
+          }
+          const diff = (value: number) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${formatMoney(Math.abs(value), "INR", precision)}`;
+          return {
+            date: row.close_date,
+            status: row.status === "amended" ? "Amended" : "Closed",
+            txns: parsed.totals?.count ?? 0,
+            commission: money(parsed.totals?.commissionInrMinor ?? 0, precision),
+            expenses: money(parsed.expenseInrMinor ?? 0, precision),
+            net: money(parsed.netProfitInrMinor ?? 0, precision),
+            expNpr: formatMoney(row.expected_npr_minor, "NPR", precision),
+            actNpr: formatMoney(row.actual_npr_minor, "NPR", precision),
+            diffNpr: diff(row.difference_npr_minor),
+            expInr: formatMoney(row.expected_inr_minor, "INR", precision),
+            actInr: formatMoney(row.actual_inr_minor, "INR", precision),
+            diffInr: diff(row.difference_inr_minor),
+            closedBy: row.closed_by_name || "—",
+            notes: row.status === "amended" ? `Amended: ${row.amend_reason}` : row.notes || "—",
+          };
+        }),
+      });
+      if (closings.length === 0) {
+        base.notes.push("No business days were closed in this range. Use Daily Closing to close a day.");
+      }
+      base.notes.push("Snapshots are preserved when a day is closed. Corrections are recorded as amendments with an audit trail.");
+      break;
+    }
+    case "cash-reconciliation": {
+      const accounts = await db
+        .prepare("SELECT currency, opening_minor FROM cash_accounts WHERE user_id = ?")
+        .all<{ currency: string; opening_minor: number }>(userId);
+      const before = await db
+        .prepare(
+          `SELECT currency, COALESCE(SUM(CASE WHEN direction = 'in' THEN amount_minor ELSE -amount_minor END), 0) AS net
+           FROM cash_movements WHERE user_id = ? AND day_key < ? GROUP BY currency`
+        )
+        .all<{ currency: string; net: number }>(userId, fromKey);
+      const range = await db
+        .prepare(
+          `SELECT currency, source, direction, COALESCE(SUM(amount_minor), 0) AS total
+           FROM cash_movements WHERE user_id = ? AND day_key >= ? AND day_key <= ?
+           GROUP BY currency, source, direction`
+        )
+        .all<{ currency: string; source: string; direction: "in" | "out"; total: number }>(
+          userId,
+          fromKey,
+          toKey
+        );
+      const latestClosing = await db
+        .prepare(
+          "SELECT * FROM daily_closings WHERE user_id = ? AND close_date >= ? AND close_date <= ? ORDER BY close_date DESC LIMIT 1"
+        )
+        .get<DailyClosingRow>(userId, fromKey, toKey);
+
+      const openings = new Map<string, number>();
+      openings.set("NPR", settings.opening_npr_minor);
+      openings.set("INR", settings.opening_inr_minor);
+      for (const account of accounts) openings.set(account.currency, account.opening_minor);
+      for (const row of before) openings.set(row.currency, (openings.get(row.currency) ?? 0) + row.net);
+
+      const lines = new Map<
+        string,
+        { currency: string; opening: number; txIn: number; txOut: number; mIn: number; mOut: number }
+      >();
+      const ensureLine = (currency: string) => {
+        let line = lines.get(currency);
+        if (!line) {
+          line = { currency, opening: openings.get(currency) ?? 0, txIn: 0, txOut: 0, mIn: 0, mOut: 0 };
+          lines.set(currency, line);
+        }
+        return line;
+      };
+      for (const row of range) {
+        const line = ensureLine(row.currency);
+        if (row.source === "transaction") {
+          if (row.direction === "in") line.txIn += row.total;
+          else line.txOut += row.total;
+        } else if (row.direction === "in") {
+          line.mIn += row.total;
+        } else {
+          line.mOut += row.total;
+        }
+      }
+      for (const currency of openings.keys()) {
+        if ((openings.get(currency) ?? 0) !== 0) ensureLine(currency);
+      }
+      const tableRows = Array.from(lines.values())
+        .sort((a, b) => {
+          const rank = (code: string) => (code === "NPR" ? 0 : code === "INR" ? 1 : 2);
+          return rank(a.currency) - rank(b.currency) || a.currency.localeCompare(b.currency);
+        })
+        .map((line) => {
+          const expected = line.opening + line.txIn + line.mIn - line.txOut - line.mOut;
+          const counted =
+            line.currency === "NPR"
+              ? latestClosing?.actual_npr_minor
+              : line.currency === "INR"
+                ? latestClosing?.actual_inr_minor
+                : undefined;
+          return {
+            currency: line.currency,
+            opening: formatCurrency(line.opening, line.currency, precision),
+            txIn: formatCurrency(line.txIn, line.currency, precision),
+            txOut: formatCurrency(line.txOut, line.currency, precision),
+            mIn: formatCurrency(line.mIn, line.currency, precision),
+            mOut: formatCurrency(line.mOut, line.currency, precision),
+            expected: formatCurrency(expected, line.currency, precision),
+            counted: counted === undefined ? "—" : formatCurrency(counted, line.currency, precision),
+            difference:
+              counted === undefined
+                ? "—"
+                : formatCurrency(counted - expected, line.currency, precision),
+          };
+        });
+      base.tables.push({
+        title: "Ledger reconciliation by currency",
+        columns: [
+          { key: "currency", label: "Currency" },
+          { key: "opening", label: "Opening", align: "right" },
+          { key: "txIn", label: "Exchange in", align: "right" },
+          { key: "txOut", label: "Exchange out", align: "right" },
+          { key: "mIn", label: "Added", align: "right" },
+          { key: "mOut", label: "Withdrawn", align: "right" },
+          { key: "expected", label: "Expected closing", align: "right" },
+          { key: "counted", label: "Counted cash", align: "right" },
+          { key: "difference", label: "Difference", align: "right" },
+        ],
+        rows: tableRows,
+      });
+      const closings = await db
+        .prepare(
+          `SELECT close_date, status, expected_npr_minor AS "expectedNpr", actual_npr_minor AS "actualNpr",
+            difference_npr_minor AS "diffNpr", expected_inr_minor AS "expectedInr",
+            actual_inr_minor AS "actualInr", difference_inr_minor AS "diffInr", notes
+           FROM daily_closings WHERE user_id = ? AND close_date >= ? AND close_date <= ?
+           ORDER BY close_date DESC`
+        )
+        .all<{
+          close_date: string;
+          status: string;
+          expectedNpr: number;
+          actualNpr: number;
+          diffNpr: number;
+          expectedInr: number;
+          actualInr: number;
+          diffInr: number;
+          notes: string;
+        }>(userId, fromKey, toKey);
+      base.tables.push({
+        title: "Physical cash counted at closing",
+        columns: [
+          { key: "date", label: "Business day" },
+          { key: "status", label: "Status" },
+          { key: "expNpr", label: "Expected NPR", align: "right" },
+          { key: "actNpr", label: "Counted NPR", align: "right" },
+          { key: "diffNpr", label: "Diff NPR", align: "right" },
+          { key: "expInr", label: "Expected INR", align: "right" },
+          { key: "actInr", label: "Counted INR", align: "right" },
+          { key: "diffInr", label: "Diff INR", align: "right" },
+          { key: "notes", label: "Notes" },
+        ],
+        rows: closings.map((row) => ({
+          date: row.close_date,
+          status: row.status === "amended" ? "Amended" : "Closed",
+          expNpr: formatMoney(row.expectedNpr, "NPR", precision),
+          actNpr: formatMoney(row.actualNpr, "NPR", precision),
+          diffNpr: formatMoney(row.diffNpr, "NPR", precision),
+          expInr: formatMoney(row.expectedInr, "INR", precision),
+          actInr: formatMoney(row.actualInr, "INR", precision),
+          diffInr: formatMoney(row.diffInr, "INR", precision),
+          notes: row.notes || "—",
+        })),
+      });
+      base.notes.push("Counted cash is taken from the most recent daily closing inside the selected range.");
       break;
     }
   }

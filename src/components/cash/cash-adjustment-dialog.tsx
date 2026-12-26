@@ -8,12 +8,13 @@ import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { addCashMovementAction } from "@/app/actions/cash";
 import { localInputToIso, nowForInput } from "@/lib/dates";
+import { CURRENCY_CATALOG } from "@/lib/currencies";
 
 export function CashAdjustmentDialog() {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const [currency, setCurrency] = useState<"NPR" | "INR">("NPR");
+  const [currency, setCurrency] = useState<string>("NPR");
   const [direction, setDirection] = useState<"in" | "out">("in");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -91,10 +92,13 @@ export function CashAdjustmentDialog() {
               <Select
                 id="cash-currency"
                 value={currency}
-                onChange={(event) => setCurrency(event.target.value as "NPR" | "INR")}
+                onChange={(event) => setCurrency(event.target.value)}
               >
-                <option value="NPR">NPR</option>
-                <option value="INR">INR</option>
+                {CURRENCY_CATALOG.map((info) => (
+                  <option key={info.code} value={info.code}>
+                    {info.code} — {info.name}
+                  </option>
+                ))}
               </Select>
             </Field>
             <Field label="Direction" htmlFor="cash-direction">

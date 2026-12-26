@@ -19,11 +19,11 @@ import { requireUserWithSettings } from "@/lib/services/auth";
 import { getExpenseSummary, listExpenses } from "@/lib/services/expenses";
 import { presetRange, formatKeyLabel } from "@/lib/dates";
 import { formatDate, formatInr, formatMoney, formatNpr } from "@/lib/format";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 
 export const metadata: Metadata = { title: "Expenses" };
 
-type SearchParams = { range?: string; from?: string; to?: string; category?: string };
+type SearchParams = { range?: string; from?: string; to?: string; category?: string; paymentMethod?: string };
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const { user, settings } = await requireUserWithSettings();
@@ -32,10 +32,13 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const category = (EXPENSE_CATEGORIES as readonly string[]).includes(params.category ?? "")
     ? (params.category as string)
     : "all";
+  const paymentMethod = (PAYMENT_METHODS as readonly string[]).includes(params.paymentMethod ?? "")
+    ? (params.paymentMethod as string)
+    : "all";
 
-  const filters = { fromKey: range.fromKey, toKey: range.toKey, category };
-  const expenses = listExpenses(user.id, filters);
-  const summary = getExpenseSummary(user.id, filters);
+  const filters = { fromKey: range.fromKey, toKey: range.toKey, category, paymentMethod };
+  const expenses = await listExpenses(user.id, filters);
+  const summary = await getExpenseSummary(user.id, filters);
   const precision = settings.currency_precision;
   const maxCategory = Math.max(...summary.byCategory.map((item) => item.inrEquivalentMinor), 1);
 
@@ -47,6 +50,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       { key: "description", label: "Description" },
       { key: "amount", label: "Amount", align: "right" },
       { key: "currency", label: "Currency" },
+      { key: "method", label: "Payment method" },
       { key: "inr", label: "INR equivalent", align: "right" },
     ],
     rows: expenses.map((expense) => ({
@@ -55,6 +59,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       description: expense.description,
       amount: formatMoney(expense.amount_minor, expense.currency, precision),
       currency: expense.currency,
+      method: expense.payment_method || "Cash",
       inr: formatInr(expense.inr_equivalent_minor, precision),
     })),
   };
@@ -137,9 +142,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 pt-4 sm:px-5">
             <SectionHeading
               title="Expense records"
-              subtitle={`${range.label}${category !== "all" ? ` · ${category}` : ""}`}
+              subtitle={`${range.label}${category !== "all" ? ` · ${category}` : ""}${paymentMethod !== "all" ? ` · ${paymentMethod}` : ""}`}
             />
-            <form method="get" action="/expenses" className="flex items-center gap-2">
+            <form method="get" action="/expenses" className="flex flex-wrap items-center gap-2">
               <input type="hidden" name="range" value={range.preset} />
               {range.preset === "custom" ? (
                 <>
@@ -150,6 +155,19 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               <Select name="category" defaultValue={category} className="h-9 w-36 text-xs" aria-label="Filter by category">
                 <option value="all">All categories</option>
                 {EXPENSE_CATEGORIES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                name="paymentMethod"
+                defaultValue={paymentMethod}
+                className="h-9 w-36 text-xs"
+                aria-label="Filter by payment method"
+              >
+                <option value="all">All payment methods</option>
+                {PAYMENT_METHODS.map((value) => (
                   <option key={value} value={value}>
                     {value}
                   </option>
@@ -177,6 +195,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                     <th>Category</th>
                     <th className="hidden md:table-cell">Description</th>
                     <th className="cell-right">Amount</th>
+                    <th className="hidden lg:table-cell">Payment method</th>
                     <th className="cell-right hidden sm:table-cell">INR equivalent</th>
                     <th className="cell-right">Actions</th>
                   </tr>
@@ -198,6 +217,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                       <td className="cell-right cell-nowrap nums text-sm font-semibold text-ink">
                         {formatMoney(expense.amount_minor, expense.currency, precision)}
                       </td>
+                      <td className="hidden text-xs text-ink-soft lg:table-cell">
+                        {expense.payment_method || "Cash"}
+                      </td>
                       <td className="cell-right nums hidden text-sm text-ink-soft sm:table-cell">
                         {formatInr(expense.inr_equivalent_minor, precision)}
                       </td>
@@ -210,6 +232,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                               category: expense.category,
                               amountMinor: expense.amount_minor,
                               currency: expense.currency,
+                              paymentMethod: expense.payment_method || "Cash",
                               occurredAt: expense.occurred_at,
                               description: expense.description,
                             }}

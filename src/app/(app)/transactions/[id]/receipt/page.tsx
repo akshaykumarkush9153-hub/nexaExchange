@@ -7,7 +7,9 @@ import { ReceiptDocument } from "@/components/receipts/receipt-document";
 import { ReceiptActions } from "@/components/receipts/receipt-actions";
 import { getTransaction } from "@/lib/services/transactions";
 import { requireUserWithSettings } from "@/lib/services/auth";
-import { formatDateTime, formatRate } from "@/lib/format";
+import { formatCurrency, formatDateTime } from "@/lib/format";
+import { formatPairRate, pairRateText } from "@/lib/rates";
+import { transactionDisplay } from "@/lib/transaction-display";
 import { TRANSACTION_STATUS_LABELS } from "@/lib/constants";
 
 export const metadata: Metadata = { title: "Receipt" };
@@ -22,15 +24,11 @@ export default async function ReceiptPage({
   const { user, settings } = await requireUserWithSettings();
   const { id } = await params;
   const { new: isNew } = await searchParams;
-  const txn = getTransaction(user.id, id);
+  const txn = await getTransaction(user.id, id);
   if (!txn) notFound();
 
   const precision = settings.currency_precision;
-  const plain = (minor: number) =>
-    (minor / 100).toLocaleString("en-IN", {
-      minimumFractionDigits: precision,
-      maximumFractionDigits: precision,
-    });
+  const d = transactionDisplay(txn);
 
   return (
     <div className="space-y-5">
@@ -73,13 +71,22 @@ export default async function ReceiptPage({
             dateTime: formatDateTime(txn.occurred_at),
             customerName: txn.customer_name,
             customerPhone: txn.customer_phone,
-            npr: `NPR ${plain(txn.npr_minor)}`,
-            rate: formatRate(txn.rate),
-            customerRate: formatRate(txn.customer_rate),
-            gross: plain(txn.gross_inr_minor),
-            commissionLabel: `Batta (customer rate ${formatRate(txn.customer_rate)})`,
-            commission: plain(txn.commission_inr_minor),
-            paid: plain(txn.actual_paid_minor),
+            pairLabel: `${d.fromCurrency} → ${d.toCurrency}`,
+            fromLabel: `${d.fromCurrency} received`,
+            fromValue: formatCurrency(d.fromMinor, d.fromCurrency, precision),
+            marketRateText: pairRateText(d.fromCurrency, d.toCurrency, d.marketRate),
+            grossLabel: `Gross ${d.toCurrency}`,
+            grossValue: formatCurrency(d.grossToMinor, d.toCurrency, precision),
+            customerRateText: pairRateText(d.fromCurrency, d.toCurrency, d.businessRate),
+            commissionLabel:
+              d.commissionMethod === "percentage"
+                ? `Commission (${d.commissionPercent}% deduction)`
+                : `Batta (customer rate ${formatPairRate(d.businessRate)})`,
+            commissionValue: `${
+              d.fromCurrency === "INR" && d.toCurrency === "NPR" && d.commissionMethod !== "percentage" ? "+ " : "− "
+            }${formatCurrency(d.commissionToMinor, d.toCurrency, precision)}`,
+            finalLabel: `Final ${d.toCurrency} paid`,
+            finalValue: formatCurrency(d.actualPaidToMinor, d.toCurrency, precision),
             statusLabel: TRANSACTION_STATUS_LABELS[txn.status],
             paymentMethod: txn.payment_method,
             businessName: settings.business_name,
@@ -87,6 +94,7 @@ export default async function ReceiptPage({
             address: settings.address,
             footer: settings.receipt_footer,
             whatsappPhone: txn.customer_phone,
+            logoDataUrl: settings.logo_data_url ?? "",
           }}
         />
       </div>

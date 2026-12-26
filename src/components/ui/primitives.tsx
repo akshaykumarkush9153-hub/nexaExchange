@@ -22,7 +22,7 @@ export function Button({
   ...props
 }: ButtonProps) {
   const base =
-    "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-55";
+    "inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100";
   const variants: Record<string, string> = {
     primary: "bg-brand text-white shadow-[0_8px_18px_-10px_rgba(4,120,87,0.8)] hover:bg-brand-dark",
     secondary: "bg-brand-mist text-brand-dark hover:bg-[#d9f0e4]",
@@ -52,7 +52,10 @@ export function Button({
 
 export function Card({ className, children, ...props }: ComponentProps<"div">) {
   return (
-    <div className={cn("rounded-2xl border border-line bg-white shadow-card", className)} {...props}>
+    <div
+      className={cn("rounded-2xl border border-line bg-white shadow-card transition-shadow duration-200", className)}
+      {...props}
+    >
       {children}
     </div>
   );
@@ -140,7 +143,14 @@ export function Badge({
 }
 
 export function StatusBadge({ status }: { status: TransactionStatus }) {
-  const tone = status === "completed" ? "brand" : status === "pending" ? "amber" : "rose";
+  const tone =
+    status === "completed"
+      ? "brand"
+      : status === "pending"
+        ? "amber"
+        : status === "partially_paid"
+          ? "sky"
+          : "rose";
   return <Badge tone={tone}>{TRANSACTION_STATUS_LABELS[status]}</Badge>;
 }
 

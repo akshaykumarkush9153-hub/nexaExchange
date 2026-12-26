@@ -1,4 +1,5 @@
-import { PAGE_SIZE, type Currency } from "@/lib/constants";
+import { PAGE_SIZE } from "@/lib/constants";
+import { isSupportedCurrency } from "@/lib/currencies";
 import { getDb, newId, nowIso, withTransaction } from "@/lib/db";
 import { dateKeyOf } from "@/lib/dates";
 import type { CashMovementRow } from "@/lib/types";
@@ -7,54 +8,110 @@ import { ServiceError } from "./errors";
 import { getSettingsForUser } from "./settings";
 
 export interface CashAccountSummary {
-  currency: Currency;
+  currency: string;
   openingMinor: number;
   transactionIn: number;
   transactionOut: number;
   manualIn: number;
   manualOut: number;
   currentBalance: number;
+  movementCount: number;
 }
 
-export function getCashOverview(userId: string): { npr: CashAccountSummary; inr: CashAccountSummary } {
-  const settings = getSettingsForUser(userId);
-  const rows = getDb()
-    .prepare(
-      `SELECT currency, direction, source, COALESCE(SUM(amount_minor), 0) AS total
-       FROM cash_movements WHERE user_id = ?
-       GROUP BY currency, direction, source`
-    )
-    .all(userId) as unknown as { currency: Currency; direction: "in" | "out"; source: string; total: number }[];
+/**
+ * Balances for every currency that has an opening balance or any ledger
+ * movement, always including the home currencies NPR and INR.
+ */
+export async function getCashAccounts(userId: string): Promise<CashAccountSummary[]> {
+  const db = getDb();
+  const [settings, rows, accounts] = await Promise.all([
+    getSettingsForUser(userId),
+    db
+      .prepare(
+        `SELECT currency, direction, source, COALESCE(SUM(amount_minor), 0) AS total, COUNT(*) AS count
+         FROM cash_movements WHERE user_id = ?
+         GROUP BY currency, direction, source`
+      )
+      .all<{ currency: string; direction: "in" | "out"; source: string; total: number; count: number }>(
+        userId
+      ),
+    db
+      .prepare("SELECT currency, opening_minor FROM cash_accounts WHERE user_id = ?")
+      .all<{ currency: string; opening_minor: number }>(userId),
+  ]);
 
-  const build = (currency: Currency, openingMinor: number): CashAccountSummary => {
-    const summary: CashAccountSummary = {
-      currency,
-      openingMinor,
-      transactionIn: 0,
-      transactionOut: 0,
-      manualIn: 0,
-      manualOut: 0,
-      currentBalance: openingMinor,
-    };
-    for (const row of rows) {
-      if (row.currency !== currency) continue;
-      if (row.source === "transaction") {
-        if (row.direction === "in") summary.transactionIn += row.total;
-        else summary.transactionOut += row.total;
-      } else if (row.direction === "in") {
-        summary.manualIn += row.total;
-      } else {
-        summary.manualOut += row.total;
-      }
+  const openings = new Map<string, number>();
+  openings.set("NPR", settings.opening_npr_minor);
+  openings.set("INR", settings.opening_inr_minor);
+  for (const account of accounts) {
+    openings.set(account.currency, account.opening_minor);
+  }
+
+  const summaries = new Map<string, CashAccountSummary>();
+  const ensure = (currency: string): CashAccountSummary => {
+    let summary = summaries.get(currency);
+    if (!summary) {
+      const openingMinor = openings.get(currency) ?? 0;
+      summary = {
+        currency,
+        openingMinor,
+        transactionIn: 0,
+        transactionOut: 0,
+        manualIn: 0,
+        manualOut: 0,
+        currentBalance: openingMinor,
+        movementCount: 0,
+      };
+      summaries.set(currency, summary);
     }
-    summary.currentBalance =
-      openingMinor + summary.transactionIn + summary.manualIn - summary.transactionOut - summary.manualOut;
     return summary;
   };
+  for (const currency of openings.keys()) ensure(currency);
+  for (const row of rows) {
+    const summary = ensure(row.currency);
+    summary.movementCount += row.count;
+    if (row.source === "transaction") {
+      if (row.direction === "in") summary.transactionIn += row.total;
+      else summary.transactionOut += row.total;
+    } else if (row.direction === "in") {
+      summary.manualIn += row.total;
+    } else {
+      summary.manualOut += row.total;
+    }
+  }
+  for (const summary of summaries.values()) {
+    summary.currentBalance =
+      summary.openingMinor +
+      summary.transactionIn +
+      summary.manualIn -
+      summary.transactionOut -
+      summary.manualOut;
+  }
+  const order = (currency: string) =>
+    currency === "NPR" ? 0 : currency === "INR" ? 1 : 2;
+  return Array.from(summaries.values()).sort(
+    (a, b) => order(a.currency) - order(b.currency) || a.currency.localeCompare(b.currency)
+  );
+}
 
+/** Legacy two-currency view used by the dashboard; includes non-NPR/INR movements if present. */
+export async function getCashOverview(
+  userId: string
+): Promise<{ npr: CashAccountSummary; inr: CashAccountSummary }> {
+  const accounts = await getCashAccounts(userId);
+  const fallback = (currency: string): CashAccountSummary => ({
+    currency,
+    openingMinor: 0,
+    transactionIn: 0,
+    transactionOut: 0,
+    manualIn: 0,
+    manualOut: 0,
+    currentBalance: 0,
+    movementCount: 0,
+  });
   return {
-    npr: build("NPR", settings.opening_npr_minor),
-    inr: build("INR", settings.opening_inr_minor),
+    npr: accounts.find((account) => account.currency === "NPR") ?? fallback("NPR"),
+    inr: accounts.find((account) => account.currency === "INR") ?? fallback("INR"),
   };
 }
 
@@ -64,17 +121,17 @@ export interface CashMovementWithTxn extends CashMovementRow {
 }
 
 export interface CashMovementFilters {
-  currency?: Currency | "all";
+  currency?: string;
   fromKey?: string;
   toKey?: string;
   page?: number;
   pageSize?: number;
 }
 
-export function listCashMovements(
+export async function listCashMovements(
   userId: string,
   filters: CashMovementFilters = {}
-): { rows: CashMovementWithTxn[]; total: number } {
+): Promise<{ rows: CashMovementWithTxn[]; total: number }> {
   const db = getDb();
   const clauses: string[] = ["m.user_id = ?"];
   const params: (string | number)[] = [userId];
@@ -94,13 +151,12 @@ export function listCashMovements(
   const pageSize = Math.min(Math.max(filters.pageSize ?? PAGE_SIZE, 1), 200);
   const page = Math.max(filters.page ?? 1, 1);
 
-  const total = (
-    db.prepare(`SELECT COUNT(*) AS count FROM cash_movements m WHERE ${where}`).get(...params) as {
-      count: number;
-    }
-  ).count;
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) AS count FROM cash_movements m WHERE ${where}`)
+    .get<{ count: number }>(...params);
+  const total = totalRow?.count ?? 0;
 
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT m.*, t.customer_name, t.receipt_no
        FROM cash_movements m
@@ -109,13 +165,13 @@ export function listCashMovements(
        ORDER BY m.occurred_at DESC, m.created_at DESC
        LIMIT ? OFFSET ?`
     )
-    .all(...params, pageSize, (page - 1) * pageSize) as unknown as CashMovementWithTxn[];
+    .all<CashMovementWithTxn>(...params, pageSize, (page - 1) * pageSize);
 
   return { rows, total };
 }
 
 export interface CashMovementInput {
-  currency: Currency;
+  currency: string;
   direction: "in" | "out";
   amountMinor: number;
   reason: string;
@@ -123,10 +179,15 @@ export interface CashMovementInput {
   occurredAt: string;
 }
 
-export function addCashMovement(userId: string, input: CashMovementInput): CashMovementRow {
+export async function addCashMovement(
+  userId: string,
+  input: CashMovementInput
+): Promise<CashMovementRow> {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) {
     throw new ServiceError("Enter an amount greater than zero.");
   }
+  const currency = input.currency.trim().toUpperCase();
+  if (!isSupportedCurrency(currency)) throw new ServiceError("That currency is not supported.");
   const occurred = new Date(input.occurredAt);
   if (Number.isNaN(occurred.getTime())) throw new ServiceError("Invalid date and time.");
   const reason = input.reason.trim();
@@ -136,48 +197,52 @@ export function addCashMovement(userId: string, input: CashMovementInput): CashM
   const id = newId("cm");
   const now = nowIso();
 
-  withTransaction((db) => {
-    db.prepare(
-      `INSERT INTO cash_movements (
-        id, user_id, currency, direction, amount_minor, source, transaction_id,
-        reason, notes, occurred_at, day_key, is_demo, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, 0, ?)`
-    ).run(
-      id,
-      userId,
-      input.currency,
-      input.direction,
-      input.amountMinor,
-      reason,
-      input.notes.trim(),
-      occurred.toISOString(),
-      dayKey,
-      now
-    );
-    logAudit(db, userId, "cash_movement", id, "created", {
-      currency: input.currency,
+  await withTransaction(async (db) => {
+    await db
+      .prepare(
+        `INSERT INTO cash_movements (
+          id, user_id, currency, direction, amount_minor, source, transaction_id,
+          reason, notes, occurred_at, day_key, is_demo, created_at
+        ) VALUES (?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, 0, ?)`
+      )
+      .run(
+        id,
+        userId,
+        currency,
+        input.direction,
+        input.amountMinor,
+        reason,
+        input.notes.trim(),
+        occurred.toISOString(),
+        dayKey,
+        now
+      );
+    await logAudit(db, userId, "cash_movement", id, "created", {
+      currency,
       direction: input.direction,
       amountMinor: input.amountMinor,
       reason,
     });
   });
 
-  return getDb().prepare("SELECT * FROM cash_movements WHERE id = ?").get(id) as unknown as CashMovementRow;
+  return (await getDb()
+    .prepare("SELECT * FROM cash_movements WHERE id = ?")
+    .get<CashMovementRow>(id)) as CashMovementRow;
 }
 
-export function deleteCashMovement(userId: string, movementId: string): void {
-  withTransaction((db) => {
-    const row = db
+export async function deleteCashMovement(userId: string, movementId: string): Promise<void> {
+  await withTransaction(async (db) => {
+    const row = await db
       .prepare("SELECT * FROM cash_movements WHERE id = ? AND user_id = ?")
-      .get(movementId, userId) as CashMovementRow | undefined;
+      .get<CashMovementRow>(movementId, userId);
     if (!row) throw new ServiceError("Cash movement not found.");
     if (row.source !== "manual") {
       throw new ServiceError(
         "This movement was created by an exchange transaction. Edit the transaction instead."
       );
     }
-    db.prepare("DELETE FROM cash_movements WHERE id = ? AND user_id = ?").run(movementId, userId);
-    logAudit(db, userId, "cash_movement", movementId, "deleted", {
+    await db.prepare("DELETE FROM cash_movements WHERE id = ? AND user_id = ?").run(movementId, userId);
+    await logAudit(db, userId, "cash_movement", movementId, "deleted", {
       currency: row.currency,
       direction: row.direction,
       amountMinor: row.amount_minor,

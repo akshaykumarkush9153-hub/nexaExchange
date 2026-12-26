@@ -21,7 +21,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     ? params.type
     : "monthly") as ReportType;
   const range = presetRange(params.range ?? "this-month", params.from, params.to);
-  const report = buildReport(user.id, type, range.fromKey, range.toKey);
+  const report = await buildReport(user.id, type, range.fromKey, range.toKey);
 
   const rangeQuery = new URLSearchParams({ range: range.preset });
   if (range.preset === "custom") {
@@ -34,7 +34,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <PageHeader
         eyebrow="Reports"
         title="Business reports"
-        description="Ten ready-made reports covering exchanges, customers, commission, expenses, cash and profit. Export any report to PDF, Excel or CSV."
+        description="Ready-made reports covering daily closing, cash reconciliation, currency-wise flow, profit & loss, transactions, customers, commission and expenses. Export any report to PDF, Excel or CSV."
         actions={
           <ExportButtons
             title={report.title}

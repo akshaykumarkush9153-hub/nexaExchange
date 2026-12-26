@@ -5,9 +5,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ArrowLeftRight,
+  Bell,
+  CalendarCheck,
   ChevronRight,
   CreditCard,
   FileBarChart,
+  Globe2,
+  History,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -25,24 +29,46 @@ import { cn } from "@/lib/cn";
 import type { SessionUser } from "@/lib/types";
 
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/exchange", label: "New Exchange", icon: ArrowLeftRight },
-  { href: "/transactions", label: "Transactions", icon: ReceiptText },
-  { href: "/customers", label: "Customers", icon: Users },
-  { href: "/profit", label: "Monthly Profit", icon: TrendingUp },
-  { href: "/cash", label: "Cash Management", icon: Wallet },
-  { href: "/expenses", label: "Expenses", icon: CreditCard },
-  { href: "/reports", label: "Reports", icon: FileBarChart },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/dashboard", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
+  { href: "/exchange", label: "New Exchange", mobileLabel: "New", icon: ArrowLeftRight },
+  { href: "/transactions", label: "Transactions", mobileLabel: "Records", icon: ReceiptText },
+  { href: "/customers", label: "Customers", mobileLabel: "Customers", icon: Users },
+  { href: "/closing", label: "Daily Closing", mobileLabel: "Closing", icon: CalendarCheck },
+  { href: "/rates", label: "Global Exchange Rates", mobileLabel: "Rates", icon: Globe2 },
+  { href: "/rates/history", label: "Rate History", mobileLabel: "History", icon: History },
+  { href: "/profit", label: "Monthly Profit", mobileLabel: "Profit", icon: TrendingUp },
+  { href: "/cash", label: "Cash Management", mobileLabel: "Cash", icon: Wallet },
+  { href: "/expenses", label: "Expenses", mobileLabel: "Expenses", icon: CreditCard },
+  { href: "/reports", label: "Reports", mobileLabel: "Reports", icon: FileBarChart },
+  { href: "/notifications", label: "Notifications", mobileLabel: "Alerts", icon: Bell },
+  { href: "/settings", label: "Settings", mobileLabel: "Settings", icon: Settings },
 ];
 
-const MOBILE_BAR = ["/dashboard", "/transactions", "/customers", "/exchange"];
+const MOBILE_BAR = ["/dashboard", "/rates", "/exchange", "/transactions", "/customers"];
 
-function isActive(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(`${href}/`);
+function activeHref(pathname: string): string | null {
+  let best: string | null = null;
+  for (const item of NAV_ITEMS) {
+    if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
+      if (!best || item.href.length > best.length) best = item.href;
+    }
+  }
+  return best;
 }
 
-export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
+function isActive(pathname: string, href: string) {
+  return activeHref(pathname) === href;
+}
+
+export function AppShell({
+  user,
+  unreadCount = 0,
+  children,
+}: {
+  user: SessionUser;
+  unreadCount?: number;
+  children: ReactNode;
+}) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -73,7 +99,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             <Plus size={17} strokeWidth={2.6} />
             Quick Exchange
           </span>
-          <span className="nums rounded-md bg-[#04241c]/10 px-2 py-0.5 text-[0.66rem] font-bold">NPR → INR</span>
+          <span className="nums rounded-md bg-[#04241c]/10 px-2 py-0.5 text-[0.66rem] font-bold">Any pair</span>
         </Link>
 
         <nav className="mt-5 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
@@ -96,7 +122,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
                   strokeWidth={active ? 2.3 : 1.9}
                   className={active ? "text-[#7deebb]" : "text-emerald-200/45"}
                 />
-                {item.label}
+                <span className="flex-1">{item.label}</span>
+                {item.href === "/notifications" && unreadCount > 0 ? (
+                  <span className="nums rounded-full bg-[#9AF0C8] px-1.5 py-0.5 text-[0.62rem] font-extrabold text-[#04241c]">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                ) : null}
               </Link>
             );
           })}
@@ -137,6 +168,18 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
         </Link>
         <div className="flex items-center gap-1.5">
           <Link
+            href="/notifications"
+            aria-label="Notifications"
+            className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-white text-ink-soft"
+          >
+            <Bell size={16} />
+            {unreadCount > 0 ? (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[0.58rem] font-extrabold text-white">
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
+            ) : null}
+          </Link>
+          <Link
             href="/exchange"
             className="flex h-9 items-center gap-1.5 rounded-lg bg-brand-mist px-3 text-xs font-bold text-brand-dark"
           >
@@ -153,14 +196,18 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1400px] px-4 pb-32 pt-5 sm:px-6 lg:pb-14 lg:pt-8">{children}</main>
+      <main className="mx-auto w-full max-w-[1400px] px-4 pb-32 pt-5 sm:px-6 lg:pb-14 lg:pt-8">
+        <div key={pathname} className="page-enter">
+          {children}
+        </div>
+      </main>
 
       <nav
         className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-white/95 backdrop-blur lg:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         <div className="mx-auto flex max-w-md items-stretch justify-between px-2 pb-1.5 pt-1.5">
-          {MOBILE_BAR.filter((href) => href !== "/exchange").map((href) => {
+          {MOBILE_BAR.filter((href) => href !== "/exchange" && href !== "/customers").map((href) => {
             const item = NAV_ITEMS.find((nav) => nav.href === href)!;
             const active = isActive(pathname, item.href);
             return (
@@ -169,12 +216,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[0.6rem] font-bold",
+                  "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1 text-[0.6rem] font-bold",
                   active ? "text-brand-dark" : "text-ink-mute"
                 )}
               >
                 <item.icon size={20} strokeWidth={active ? 2.4 : 1.9} />
-                {item.label}
+                <span className="max-w-full truncate">{item.mobileLabel}</span>
               </Link>
             );
           })}
@@ -202,12 +249,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[0.6rem] font-bold",
+                  "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1 text-[0.6rem] font-bold",
                   active ? "text-brand-dark" : "text-ink-mute"
                 )}
               >
                 <item.icon size={20} strokeWidth={active ? 2.4 : 1.9} />
-                {item.label}
+                <span className="max-w-full truncate">{item.mobileLabel}</span>
               </Link>
             );
           })}
@@ -216,7 +263,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             type="button"
             onClick={() => setMenuOpen(true)}
             className={cn(
-              "flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1 text-[0.6rem] font-bold",
+              "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1 text-[0.6rem] font-bold",
               menuOpen ? "text-brand-dark" : "text-ink-mute"
             )}
           >
@@ -237,7 +284,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-mist text-brand-dark">
                 <item.icon size={16} />
               </span>
-              {item.label}
+              <span className="flex-1">{item.label}</span>
+              {item.href === "/notifications" && unreadCount > 0 ? (
+                <span className="nums rounded-full bg-rose-500 px-1.5 py-0.5 text-[0.62rem] font-extrabold text-white">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              ) : null}
             </Link>
           ))}
         </div>

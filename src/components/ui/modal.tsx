@@ -48,7 +48,7 @@ export function Modal({
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-end justify-center p-0 sm:items-center sm:p-6">
       <div
-        className="absolute inset-0 bg-[#04211a]/45 backdrop-blur-[2px]"
+        className="modal-fade absolute inset-0 bg-[#04211a]/45 backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden
       />
@@ -57,7 +57,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-white shadow-lift sm:rounded-2xl",
+          "modal-pop relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-white shadow-lift sm:rounded-2xl",
           widths[size]
         )}
       >

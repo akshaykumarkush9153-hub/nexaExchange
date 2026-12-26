@@ -7,10 +7,11 @@ import { DateFilter } from "@/components/ui/date-filter";
 import { CashAdjustmentDialog } from "@/components/cash/cash-adjustment-dialog";
 import { DeleteCashMovementButton } from "@/components/cash/delete-cash-movement-button";
 import { requireUserWithSettings } from "@/lib/services/auth";
-import { getCashOverview, listCashMovements, type CashAccountSummary } from "@/lib/services/cash";
+import { getCashAccounts, listCashMovements, type CashAccountSummary } from "@/lib/services/cash";
 import { presetRange, formatKeyLabel } from "@/lib/dates";
-import { formatMoney, formatTime } from "@/lib/format";
-import { PAGE_SIZE, type Currency } from "@/lib/constants";
+import { formatCurrency, formatTime } from "@/lib/format";
+import { isSupportedCurrency } from "@/lib/currencies";
+import { PAGE_SIZE } from "@/lib/constants";
 import { cn } from "@/lib/cn";
 
 export const metadata: Metadata = { title: "Cash management" };
@@ -34,7 +35,7 @@ function AccountCard({ summary, precision }: { summary: CashAccountSummary; prec
             {summary.currency} cash balance
           </p>
           <p className="nums mt-1.5 text-[1.65rem] font-extrabold tracking-tight text-ink">
-            {formatMoney(summary.currentBalance, summary.currency, precision)}
+            {formatCurrency(summary.currentBalance, summary.currency, precision)}
           </p>
         </div>
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-mist text-brand-dark">
@@ -44,36 +45,36 @@ function AccountCard({ summary, precision }: { summary: CashAccountSummary; prec
       <ul className="mt-4 space-y-1.5 border-t border-line-soft pt-3 text-xs">
         <li className="flex items-center justify-between">
           <span className="text-ink-soft">Opening balance</span>
-          <span className="nums font-semibold text-ink">{formatMoney(summary.openingMinor, summary.currency, precision)}</span>
+          <span className="nums font-semibold text-ink">{formatCurrency(summary.openingMinor, summary.currency, precision)}</span>
         </li>
         <li className="flex items-center justify-between">
           <span className="text-ink-soft">Received from exchanges</span>
           <span className="nums font-semibold text-emerald-700">
-            + {formatMoney(summary.transactionIn, summary.currency, precision)}
+            + {formatCurrency(summary.transactionIn, summary.currency, precision)}
           </span>
         </li>
         <li className="flex items-center justify-between">
           <span className="text-ink-soft">Manual cash added</span>
           <span className="nums font-semibold text-emerald-700">
-            + {formatMoney(summary.manualIn, summary.currency, precision)}
+            + {formatCurrency(summary.manualIn, summary.currency, precision)}
           </span>
         </li>
         <li className="flex items-center justify-between">
           <span className="text-ink-soft">Paid to customers</span>
           <span className="nums font-semibold text-rose-600">
-            − {formatMoney(summary.transactionOut, summary.currency, precision)}
+            − {formatCurrency(summary.transactionOut, summary.currency, precision)}
           </span>
         </li>
         <li className="flex items-center justify-between">
           <span className="text-ink-soft">Manual cash withdrawn</span>
           <span className="nums font-semibold text-rose-600">
-            − {formatMoney(summary.manualOut, summary.currency, precision)}
+            − {formatCurrency(summary.manualOut, summary.currency, precision)}
           </span>
         </li>
         <li className="flex items-center justify-between border-t border-line-soft pt-2 text-[0.72rem] font-bold">
           <span className="text-ink">Opening + in − out</span>
           <span className="nums text-brand-dark">
-            {formatMoney(summary.currentBalance, summary.currency, precision)}
+            {formatCurrency(summary.currentBalance, summary.currency, precision)}
           </span>
         </li>
       </ul>
@@ -85,12 +86,17 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
   const { user, settings } = await requireUserWithSettings();
   const params = await searchParams;
   const range = presetRange(params.range ?? "this-month", params.from, params.to);
-  const currency: Currency | "all" =
-    params.currency === "NPR" || params.currency === "INR" ? params.currency : "all";
+  const currency =
+    params.currency && isSupportedCurrency(params.currency.toUpperCase())
+      ? params.currency.toUpperCase()
+      : "all";
   const page = Math.max(Number(params.page) || 1, 1);
 
-  const overview = getCashOverview(user.id);
-  const { rows, total } = listCashMovements(user.id, {
+  const accounts = await getCashAccounts(user.id);
+  const primaryAccounts = accounts.filter((account) => account.currency === "NPR" || account.currency === "INR");
+  const otherAccounts = accounts.filter((account) => account.currency !== "NPR" && account.currency !== "INR");
+  const currencyOptions = ["all", ...accounts.map((account) => account.currency)];
+  const { rows, total } = await listCashMovements(user.id, {
     currency,
     fromKey: range.fromKey,
     toKey: range.toKey,
@@ -116,19 +122,46 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
     <div className="space-y-4">
       <PageHeader
         eyebrow="Cash management"
-        title="NPR & INR cash balances"
-        description="Track physical cash separately from commission earnings. Balances change automatically with completed exchanges."
+        title="Multi-currency cash balances"
+        description="Track physical cash for NPR, INR and every supported currency separately from commission earnings. Balances change automatically with completed exchanges."
         actions={<CashAdjustmentDialog />}
       />
 
       <div className="grid gap-3 lg:grid-cols-2">
-        <AccountCard summary={overview.npr} precision={precision} />
-        <AccountCard summary={overview.inr} precision={precision} />
+        {primaryAccounts.map((account) => (
+          <AccountCard key={account.currency} summary={account} precision={precision} />
+        ))}
       </div>
+
+      {otherAccounts.length > 0 ? (
+        <div className="space-y-2.5">
+          <SectionHeading
+            title="Other currency accounts"
+            subtitle="Ledger balances for currencies other than NPR and INR"
+            action={
+              <Link
+                href="/settings"
+                className="flex items-center gap-1 text-xs font-bold text-brand-dark hover:underline"
+              >
+                Opening balances <ArrowRight size={13} />
+              </Link>
+            }
+          />
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {otherAccounts.map((account) => (
+              <AccountCard key={account.currency} summary={account} precision={precision} />
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="rounded-xl border border-line bg-white px-4 py-3 text-xs leading-relaxed text-ink-soft">
         <span className="font-bold text-ink">Commission vs cash:</span> commission is business earnings recorded on
-        completed exchanges. Cash balances reflect physical money in hand and are tracked independently.
+        completed exchanges. Cash balances reflect physical money in hand and are tracked independently. Use{" "}
+        <Link href="/settings" className="font-bold text-brand-dark hover:underline">
+          Settings → Other currency accounts
+        </Link>{" "}
+        to set opening balances for any supported currency.
       </div>
 
       <Suspense fallback={<div className="h-9 animate-pulse rounded-xl bg-[#e6ece7]" />}>
@@ -138,8 +171,8 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 pt-4 sm:px-5">
           <SectionHeading title="Cash movement history" subtitle={`${range.label} · ${total} movement${total === 1 ? "" : "s"}`} />
-          <div className="flex items-center gap-1">
-            {(["all", "NPR", "INR"] as const).map((value) => (
+          <div className="flex flex-wrap items-center gap-1">
+            {currencyOptions.map((value) => (
               <Link key={value} href={baseQuery(1, value)}>
                 <span
                   className={cn(
@@ -221,7 +254,7 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
                         )}
                       >
                         {movement.direction === "in" ? "+" : "−"}
-                        {formatMoney(movement.amount_minor, movement.currency, precision)}
+                        {formatCurrency(movement.amount_minor, movement.currency, precision)}
                       </td>
                       <td className="cell-right">
                         {movement.source === "manual" ? (

@@ -9,8 +9,10 @@ const PRESETS = [
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
   { value: "last7", label: "Last 7 days" },
+  { value: "last30", label: "Last 30 days" },
   { value: "this-month", label: "This month" },
   { value: "last-month", label: "Last month" },
+  { value: "this-year", label: "This year" },
   { value: "custom", label: "Custom" },
 ] as const;
 

@@ -21,10 +21,15 @@
 html {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  scroll-behavior: smooth;
 }
 
 body {
   background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(1100px 480px at 88% -8%, rgba(94, 207, 164, 0.14), transparent 62%),
+    radial-gradient(900px 420px at -8% 12%, rgba(4, 120, 87, 0.07), transparent 60%);
+  background-attachment: fixed;
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
@@ -38,6 +43,102 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Page transitions & skeleton shimmer */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.page-enter {
+  animation: page-enter 280ms cubic-bezier(0.22, 0.8, 0.36, 1) both;
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-fade {
+  animation: modal-fade-in 160ms ease-out both;
+}
+
+.modal-pop {
+  animation: modal-pop-in 200ms cubic-bezier(0.22, 0.8, 0.36, 1) both;
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #e9efea 25%, #f5f8f5 37%, #e9efea 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+/* Decorative pattern for dark hero panels */
+.hero-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: radial-gradient(ellipse 75% 80% at 78% 25%, black, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 80% at 78% 25%, black, transparent 72%);
+}
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.pulse-dot {
+  animation: soft-pulse 2.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .page-enter,
+  .skeleton,
+  .modal-fade,
+  .modal-pop,
+  .pulse-dot {
+    animation: none;
+  }
+}
+
 /* Form controls */
 @layer components {
   .input-base {
@@ -48,7 +149,7 @@ body {
     padding: 0.62rem 0.85rem;
     font-size: 0.9rem;
     color: var(--color-ink);
-    transition: border-color 120ms ease, box-shadow 120ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
   }
   .input-base::placeholder {
     color: var(--color-ink-mute);
@@ -64,6 +165,17 @@ body {
   .input-base[aria-invalid="true"] {
     border-color: #dc2626;
     box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
+  }
+  select.input-base {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234e6459' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+    background-size: 1rem;
+    padding-right: 2.25rem;
+  }
+  select.input-base:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   /* Tables */
@@ -90,8 +202,11 @@ body {
     border-bottom: 1px solid var(--color-line-soft);
     vertical-align: middle;
   }
+  .data-table tbody tr {
+    transition: background-color 140ms ease;
+  }
   .data-table tbody tr:hover {
-    background: #f9fbfa;
+    background: #f6faf8;
   }
   .data-table tbody tr:last-child td {
     border-bottom: none;

@@ -7,7 +7,7 @@ import { Button, Field, Input, Select, Textarea } from "@/components/ui/primitiv
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { createExpenseAction, updateExpenseAction } from "@/app/actions/expenses";
-import { EXPENSE_CATEGORIES } from "@/lib/constants";
+import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from "@/lib/constants";
 import { isoToLocalInput, localInputToIso, nowForInput } from "@/lib/dates";
 
 export interface ExpenseDialogExpense {
@@ -15,6 +15,7 @@ export interface ExpenseDialogExpense {
   category: string;
   amountMinor: number;
   currency: "NPR" | "INR";
+  paymentMethod?: string;
   occurredAt: string;
   description: string;
 }
@@ -36,6 +37,7 @@ export function ExpenseDialog({
   const [category, setCategory] = useState(expense?.category ?? "Rent");
   const [amount, setAmount] = useState(expense ? (expense.amountMinor / 100).toFixed(2) : "");
   const [currency, setCurrency] = useState<"NPR" | "INR">(expense?.currency ?? "NPR");
+  const [paymentMethod, setPaymentMethod] = useState(expense?.paymentMethod ?? "Cash");
   const [occurredAt, setOccurredAt] = useState(
     expense ? isoToLocalInput(expense.occurredAt) : nowForInput()
   );
@@ -46,6 +48,7 @@ export function ExpenseDialog({
     setCategory(expense?.category ?? "Rent");
     setAmount(expense ? (expense.amountMinor / 100).toFixed(2) : "");
     setCurrency(expense?.currency ?? "NPR");
+    setPaymentMethod(expense?.paymentMethod ?? "Cash");
     setOccurredAt(expense ? isoToLocalInput(expense.occurredAt) : nowForInput());
     setDescription(expense?.description ?? "");
     setOpen(true);
@@ -62,6 +65,7 @@ export function ExpenseDialog({
         category,
         amount: amount.trim(),
         currency,
+        paymentMethod,
         occurredAt: localInputToIso(occurredAt),
         description: description.trim(),
       };
@@ -131,6 +135,19 @@ export function ExpenseDialog({
               </Select>
             </Field>
           </div>
+          <Field label="Payment method" htmlFor="expense-payment-method">
+            <Select
+              id="expense-payment-method"
+              value={paymentMethod}
+              onChange={(event) => setPaymentMethod(event.target.value)}
+            >
+              {PAYMENT_METHODS.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="Amount" htmlFor="expense-amount">
             <Input
               id="expense-amount"

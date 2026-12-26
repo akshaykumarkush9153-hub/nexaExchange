@@ -7,7 +7,7 @@ import { parseAmountToMinor } from "@/lib/money";
 import { cashMovementInputSchema } from "@/lib/validation";
 
 export interface CashMovementPayload {
-  currency: "NPR" | "INR";
+  currency: string;
   direction: "in" | "out";
   amount: string;
   reason: string;
@@ -29,7 +29,7 @@ export async function addCashMovementAction(payload: CashMovementPayload): Promi
     const amount = parseAmountToMinor(payload.amount, 2);
     if (!amount.ok) return { ok: false, error: amount.error };
 
-    addCashMovement(user.id, {
+    await addCashMovement(user.id, {
       currency: data.currency,
       direction: data.direction,
       amountMinor: amount.value,
@@ -46,7 +46,7 @@ export async function addCashMovementAction(payload: CashMovementPayload): Promi
 export async function deleteCashMovementAction(movementId: string): Promise<ActionResult> {
   try {
     const user = await requireUser();
-    deleteCashMovement(user.id, movementId);
+    await deleteCashMovement(user.id, movementId);
     return { ok: true, message: "Cash adjustment removed." };
   } catch (error) {
     return actionFailure(error);

@@ -13,6 +13,10 @@ export function formatNpr(minor: number, precision = 2): string {
   return formatMinorValue(minor, "NPR", precision);
 }
 
+export function formatCurrency(minor: number, currency: string, precision = 2): string {
+  return formatMinorValue(minor, currency, precision);
+}
+
 export function formatNumber(value: number, decimals = 0): string {
   return value.toLocaleString("en-IN", {
     minimumFractionDigits: decimals,

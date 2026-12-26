@@ -9,6 +9,7 @@ import {
   updateTransaction,
   type TransactionInput,
 } from "@/lib/services/transactions";
+import { COMMISSION_METHODS, TRANSACTION_STATUSES } from "@/lib/constants";
 import { isoDateSchema } from "@/lib/validation";
 
 const payloadSchema = z.object({
@@ -17,13 +18,17 @@ const payloadSchema = z.object({
   customerName: z.string().max(120),
   customerPhone: z.string().max(40),
   occurredAt: isoDateSchema,
-  nprAmount: z.string().min(1, "Enter the NPR amount.").max(30),
-  rate: z.string().min(1, "Enter the exchange rate.").max(20),
-  customerRate: z.string().min(1, "Enter the customer rate.").max(20),
+  fromCurrency: z.string().min(3).max(3).optional(),
+  toCurrency: z.string().min(3).max(3).optional(),
+  amountFrom: z.string().min(1, "Enter the amount received.").max(30),
+  rate: z.string().min(1, "Enter the market rate.").max(30),
+  customerRate: z.string().max(30).optional(),
+  commissionMethod: z.enum(COMMISSION_METHODS).optional(),
+  commissionPercent: z.string().max(20).nullable().optional(),
   actualPaidAmount: z.string().max(30).nullable(),
   paymentMethod: z.string().min(1, "Select a payment method.").max(40),
   notes: z.string().max(1000),
-  status: z.enum(["pending", "completed", "cancelled"]),
+  status: z.enum(TRANSACTION_STATUSES),
 });
 
 export type SaveTransactionPayload = z.infer<typeof payloadSchema>;
@@ -34,7 +39,7 @@ export async function saveTransactionAction(
   try {
     const { user, settings } = await requireUserWithSettings();
     const data = payloadSchema.parse(payload);
-    const created = createTransaction(user.id, data as TransactionInput, settings);
+    const created = await createTransaction(user.id, data as TransactionInput, settings);
     return {
       ok: true,
       message: "Transaction saved.",
@@ -56,7 +61,7 @@ export async function updateTransactionAction(
   try {
     const { user, settings } = await requireUserWithSettings();
     const data = payloadSchema.parse(payload);
-    const updated = updateTransaction(user.id, transactionId, data as TransactionInput, settings);
+    const updated = await updateTransaction(user.id, transactionId, data as TransactionInput, settings);
     return {
       ok: true,
       message: "Transaction updated and balances recalculated.",
@@ -70,7 +75,7 @@ export async function updateTransactionAction(
 export async function deleteTransactionAction(transactionId: string): Promise<ActionResult> {
   try {
     const { user } = await requireUserWithSettings();
-    deleteTransaction(user.id, transactionId);
+    await deleteTransaction(user.id, transactionId);
     return { ok: true, message: "Transaction deleted." };
   } catch (error) {
     return actionFailure(error);

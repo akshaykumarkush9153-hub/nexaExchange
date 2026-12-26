@@ -1,5 +1,17 @@
 import { z } from "zod";
-import { CURRENCIES, TRANSACTION_STATUSES } from "./constants";
+import { COMMISSION_METHODS, TRANSACTION_STATUSES } from "./constants";
+import { isSupportedCurrency } from "./currencies";
+
+const supportedCurrency = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine((code) => isSupportedCurrency(code), "That currency is not supported.");
+const commissionPercentSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,2}(\.\d{1,4})?$/, "Enter a commission percentage like 2 or 2.5.")
+  .refine((value) => Number(value) > 0 && Number(value) < 100, "Commission percentage must be between 0 and 100.");
 
 export const emailSchema = z.email("Enter a valid email address.").max(254);
 export const passwordSchema = z
@@ -20,7 +32,9 @@ export const transactionInputSchema = z.object({
   occurredAt: isoDateSchema,
   nprMinor: z.number().int("Invalid NPR amount.").positive("NPR amount must be positive."),
   rate: z.string().min(1, "Exchange rate is required.").max(20),
-  customerRate: z.string().min(1, "Customer rate is required.").max(20),
+  customerRate: z.string().min(1, "Customer rate is required.").max(20).optional(),
+  commissionMethod: z.enum(COMMISSION_METHODS).optional(),
+  commissionPercent: commissionPercentSchema.nullable().optional(),
   actualPaidMinor: z.number().int().min(0).nullable(),
   paymentMethod: z.string().min(1, "Select a payment method.").max(40),
   notes: z.string().max(1000, "Notes are too long."),
@@ -30,11 +44,12 @@ export const transactionInputSchema = z.object({
 export const customerInputSchema = z.object({
   name: z.string().trim().min(2, "Enter the customer name.").max(120),
   phone: z.string().trim().max(40).default(""),
+  address: z.string().trim().max(300, "Address is too long.").default(""),
   notes: z.string().trim().max(1000).default(""),
 });
 
 export const cashMovementInputSchema = z.object({
-  currency: z.enum(CURRENCIES),
+  currency: supportedCurrency,
   direction: z.enum(["in", "out"]),
   amountMinor: z.number().int().positive("Amount must be greater than zero."),
   reason: z.string().trim().min(2, "Enter a reason for this adjustment.").max(120),
@@ -45,7 +60,8 @@ export const cashMovementInputSchema = z.object({
 export const expenseInputSchema = z.object({
   category: z.string().trim().min(2, "Select a category.").max(40),
   amountMinor: z.number().int().positive("Amount must be greater than zero."),
-  currency: z.enum(CURRENCIES),
+  currency: z.enum(["NPR", "INR"]),
+  paymentMethod: z.string().trim().min(1, "Select a payment method.").max(40).default("Cash"),
   occurredAt: isoDateSchema,
   description: z.string().trim().max(500).default(""),
 });
@@ -67,6 +83,27 @@ export const exchangeSettingsSchema = z.object({
   defaultCustomerRate: z.string().regex(/^\d{1,2}(\.\d{1,6})?$/, "Enter a valid customer rate."),
   currencyPrecision: z.number().int().min(0, "Precision must be 0–2.").max(2, "Precision must be 0–2."),
   roundingMode: z.enum(["half-up", "down", "up"]),
+  defaultCommissionMethod: z.enum(COMMISSION_METHODS).default("batta"),
+  defaultCommissionPercent: commissionPercentSchema.default("2"),
+  favouriteCurrencies: z
+    .array(supportedCurrency)
+    .max(12, "Choose up to 12 favourite currencies.")
+    .default([]),
+});
+
+export const closingSettingsSchema = z.object({
+  requireActualCash: z.boolean().default(true),
+});
+
+export const notificationPreferencesSchema = z.object({
+  rateChanges: z.boolean().default(true),
+  staleRates: z.boolean().default(true),
+  cashDifferences: z.boolean().default(true),
+  pendingTransactions: z.boolean().default(true),
+  incompleteClosing: z.boolean().default(true),
+  failedBackups: z.boolean().default(true),
+  incompletePayments: z.boolean().default(true),
+  customRateChanges: z.boolean().default(true),
 });
 
 export const financialSettingsSchema = z.object({
@@ -115,6 +152,11 @@ export const reportRequestSchema = z.object({
     "cash-npr",
     "cash-inr",
     "profit",
+    "daily-closing",
+    "cash-reconciliation",
+    "currency-wise",
+    "profit-loss",
+    "transaction",
   ]),
   fromKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   toKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

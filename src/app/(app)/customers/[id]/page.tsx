@@ -26,10 +26,10 @@ export default async function CustomerDetailPage({
 }) {
   const { user, settings } = await requireUserWithSettings();
   const { id } = await params;
-  const customer = getCustomer(user.id, id);
+  const customer = await getCustomer(user.id, id);
   if (!customer) notFound();
-  const stats = getCustomerStats(user.id, customer.id);
-  const transactions = getCustomerTransactions(user.id, customer.id);
+  const stats = await getCustomerStats(user.id, customer.id);
+  const transactions = await getCustomerTransactions(user.id, customer.id);
   const precision = settings.currency_precision;
 
   return (
@@ -37,7 +37,11 @@ export default async function CustomerDetailPage({
       <PageHeader
         eyebrow="Customer"
         title={customer.name}
-        description={customer.phone ? `${customer.phone} · registered ${formatDate(customer.created_at)}` : `Registered ${formatDate(customer.created_at)}`}
+        description={
+          [customer.phone, customer.address, `registered ${formatDate(customer.created_at)}`]
+            .filter(Boolean)
+            .join(" · ")
+        }
         backHref="/customers"
         actions={
           <>
@@ -52,6 +56,7 @@ export default async function CustomerDetailPage({
                 id: customer.id,
                 name: customer.name,
                 phone: customer.phone,
+                address: customer.address,
                 notes: customer.notes,
               }}
               triggerVariant="outline"
@@ -88,10 +93,20 @@ export default async function CustomerDetailPage({
         />
       </div>
 
-      {customer.notes ? (
-        <Card className="px-4 py-3.5 sm:px-5">
-          <p className="text-[0.66rem] font-bold uppercase tracking-[0.12em] text-ink-mute">Customer notes</p>
-          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink-soft">{customer.notes}</p>
+      {customer.address || customer.notes ? (
+        <Card className="space-y-3 px-4 py-3.5 sm:px-5">
+          {customer.address ? (
+            <div>
+              <p className="text-[0.66rem] font-bold uppercase tracking-[0.12em] text-ink-mute">Address</p>
+              <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink-soft">{customer.address}</p>
+            </div>
+          ) : null}
+          {customer.notes ? (
+            <div>
+              <p className="text-[0.66rem] font-bold uppercase tracking-[0.12em] text-ink-mute">Customer notes</p>
+              <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-ink-soft">{customer.notes}</p>
+            </div>
+          ) : null}
         </Card>
       ) : null}
 

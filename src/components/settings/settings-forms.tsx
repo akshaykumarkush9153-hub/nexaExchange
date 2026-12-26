@@ -8,11 +8,24 @@ import { useToast } from "@/components/ui/toast";
 import { changePasswordAction, setRecoveryPhraseAction } from "@/app/actions/auth";
 import {
   updateBusinessAction,
+  updateClosingSettingsAction,
+  updateCurrencyOpeningAction,
   updateExchangeAction,
   updateFinancialAction,
+  updateNotificationPreferencesAction,
   updateProfileAction,
 } from "@/app/actions/settings";
-import { PAYMENT_METHODS, ROUNDING_MODE_LABELS, ROUNDING_MODES, type RoundingMode } from "@/lib/constants";
+import {
+  COMMISSION_METHOD_LABELS,
+  COMMISSION_METHODS,
+  PAYMENT_METHODS,
+  ROUNDING_MODE_LABELS,
+  ROUNDING_MODES,
+  type CommissionMethod,
+  type RoundingMode,
+} from "@/lib/constants";
+import { CURRENCY_CATALOG } from "@/lib/currencies";
+import type { CashAccountSummary } from "@/lib/services/cash";
 import type { SettingsRow } from "@/lib/types";
 
 const MAX_LOGO_BYTES = 300 * 1024;
@@ -155,6 +168,11 @@ export function ExchangeDefaultsForm({ settings }: { settings: SettingsRow }) {
   const [customerRate, setCustomerRate] = useState(settings.default_customer_rate);
   const [precision, setPrecision] = useState(String(settings.currency_precision));
   const [rounding, setRounding] = useState<RoundingMode>(settings.rounding_mode);
+  const [commissionMethod, setCommissionMethod] = useState<CommissionMethod>(
+    settings.default_commission_method ?? "batta"
+  );
+  const [commissionPercent, setCommissionPercent] = useState(settings.default_commission_percent ?? "2");
+  const [favourites, setFavourites] = useState(settings.favourite_currencies ?? "");
   const [saving, setSaving] = useState(false);
 
   const submit = async () => {
@@ -165,6 +183,12 @@ export function ExchangeDefaultsForm({ settings }: { settings: SettingsRow }) {
         defaultCustomerRate: customerRate.trim(),
         currencyPrecision: Number(precision),
         roundingMode: rounding,
+        defaultCommissionMethod: commissionMethod,
+        defaultCommissionPercent: commissionPercent.trim(),
+        favouriteCurrencies: favourites
+          .split(/[,\s]+/)
+          .map((code) => code.trim().toUpperCase())
+          .filter(Boolean),
       });
       if (!result.ok) {
         toast.error("Could not save exchange defaults", result.error);
@@ -208,6 +232,49 @@ export function ExchangeDefaultsForm({ settings }: { settings: SettingsRow }) {
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label="Default commission mode"
+          htmlFor="default-commission-method"
+          hint="Pre-selected in the exchange calculator"
+        >
+          <Select
+            id="default-commission-method"
+            value={commissionMethod}
+            onChange={(event) => setCommissionMethod(event.target.value as CommissionMethod)}
+          >
+            {COMMISSION_METHODS.map((method) => (
+              <option key={method} value={method}>
+                {COMMISSION_METHOD_LABELS[method]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="Default commission %"
+          htmlFor="default-commission-percent"
+          hint="Used in percentage commission mode (0–100)"
+        >
+          <Input
+            id="default-commission-percent"
+            value={commissionPercent}
+            inputMode="decimal"
+            onChange={(event) => setCommissionPercent(event.target.value)}
+          />
+        </Field>
+      </div>
+      <Field
+        label="Favourite currencies"
+        htmlFor="favourite-currencies"
+        hint="Comma-separated codes shown as quick pairs — e.g. USD, EUR, GBP, AED, INR, NPR"
+      >
+        <Input
+          id="favourite-currencies"
+          value={favourites}
+          placeholder="USD, EUR, GBP"
+          onChange={(event) => setFavourites(event.target.value)}
+        />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Currency precision" htmlFor="precision" hint="Decimal places for NPR and INR">
           <Select id="precision" value={precision} onChange={(event) => setPrecision(event.target.value)}>
             <option value="0">0 — whole rupees</option>
@@ -230,8 +297,8 @@ export function ExchangeDefaultsForm({ settings }: { settings: SettingsRow }) {
         </Field>
       </div>
       <p className="rounded-xl bg-brand-mist/60 px-3 py-2 text-xs leading-relaxed text-brand-dark">
-        Defaults apply to new exchanges only. Historical transactions always keep the market rate and customer
-        rate that were saved with them.
+        Defaults apply to new exchanges only. Historical transactions always keep the market rate, customer
+        rate and commission method that were saved with them.
       </p>
       <div className="flex justify-end">
         <Button size="sm" loading={saving} onClick={submit}>
@@ -311,6 +378,211 @@ export function FinancialSettingsForm({ settings }: { settings: SettingsRow }) {
       <div className="flex justify-end">
         <Button size="sm" loading={saving} onClick={submit}>
           <Save size={14} /> Save financial settings
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function CurrencyOpeningForm({ accounts }: { accounts: CashAccountSummary[] }) {
+  const router = useRouter();
+  const toast = useToast();
+  const options = CURRENCY_CATALOG.filter((info) => info.code !== "NPR" && info.code !== "INR");
+  const others = accounts.filter((account) => account.currency !== "NPR" && account.currency !== "INR");
+  const [currency, setCurrency] = useState(others[0]?.currency ?? options[0]?.code ?? "USD");
+  const [opening, setOpening] = useState(() => {
+    const found = others.find((account) => account.currency === (others[0]?.currency ?? "USD"));
+    return moneyInput(found?.openingMinor ?? 0);
+  });
+  const [saving, setSaving] = useState(false);
+
+  const selectCurrency = (code: string) => {
+    setCurrency(code);
+    const found = others.find((account) => account.currency === code);
+    setOpening(moneyInput(found?.openingMinor ?? 0));
+  };
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const result = await updateCurrencyOpeningAction({ currency, opening: opening.trim() });
+      if (!result.ok) {
+        toast.error("Could not save opening balance", result.error);
+        return;
+      }
+      toast.success(result.message ?? "Saved");
+      router.refresh();
+    } catch {
+      toast.error("Network error", "Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3.5">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Currency account" htmlFor="opening-currency">
+          <Select id="opening-currency" value={currency} onChange={(event) => selectCurrency(event.target.value)}>
+            {options.map((info) => (
+              <option key={info.code} value={info.code}>
+                {info.code} — {info.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={`Opening ${currency} balance`} htmlFor="opening-currency-amount" hint="Held at the start">
+          <Input
+            id="opening-currency-amount"
+            value={opening}
+            inputMode="decimal"
+            onChange={(event) => setOpening(event.target.value)}
+          />
+        </Field>
+      </div>
+      {others.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {others.map((account) => (
+            <span
+              key={account.currency}
+              className="nums rounded-full border border-line bg-[#f8faf8] px-2.5 py-1 text-[0.7rem] font-semibold text-ink-soft"
+            >
+              {account.currency} opening {moneyInput(account.openingMinor)}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex justify-end">
+        <Button size="sm" loading={saving} onClick={submit}>
+          <Save size={14} /> Save {currency} opening
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function ClosingSettingsForm({ settings }: { settings: SettingsRow }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [requireActual, setRequireActual] = useState(settings.closing_require_actual !== 0);
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const result = await updateClosingSettingsAction({ requireActualCash: requireActual });
+      if (!result.ok) {
+        toast.error("Could not save closing settings", result.error);
+        return;
+      }
+      toast.success(result.message ?? "Saved");
+      router.refresh();
+    } catch {
+      toast.error("Network error", "Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3.5">
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-[#f8faf8] px-3.5 py-3">
+        <input
+          type="checkbox"
+          checked={requireActual}
+          onChange={(event) => setRequireActual(event.target.checked)}
+          className="mt-0.5 h-4 w-4 accent-[#047857]"
+        />
+        <span className="text-xs leading-relaxed text-ink-soft">
+          <strong className="block text-sm font-bold text-ink">Require physical cash count</strong>
+          When closing the business day, the actual counted NPR and INR cash must be entered before the
+          day can be closed.
+        </span>
+      </label>
+      <div className="flex justify-end">
+        <Button size="sm" loading={saving} onClick={submit}>
+          <Save size={14} /> Save closing settings
+        </Button>
+      </div>
+    </div>
+  );
+}
+const NOTIFICATION_PREF_ITEMS: { key: string; label: string; hint: string }[] = [
+  { key: "rateChanges", label: "Market rate changes", hint: "When reference rates move significantly" },
+  { key: "staleRates", label: "Stale rates", hint: "When live rates are older than 12 hours" },
+  { key: "customRateChanges", label: "Custom rate changes", hint: "When you save or reset a custom business rate" },
+  { key: "cashDifferences", label: "Cash differences", hint: "When counted cash differs from expected at closing" },
+  { key: "pendingTransactions", label: "Pending transactions", hint: "When pending exchanges need follow-up" },
+  { key: "incompleteClosing", label: "Incomplete closing", hint: "When yesterday has no daily closing recorded" },
+  { key: "failedBackups", label: "Failed backups", hint: "When a backup download fails" },
+  { key: "incompletePayments", label: "Incomplete payments", hint: "When transactions are partially paid" },
+];
+
+function parsePrefs(raw: string): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  for (const item of NOTIFICATION_PREF_ITEMS) result[item.key] = true;
+  try {
+    const parsed = JSON.parse(raw || "{}") as Record<string, unknown>;
+    for (const item of NOTIFICATION_PREF_ITEMS) {
+      if (typeof parsed[item.key] === "boolean") result[item.key] = parsed[item.key] as boolean;
+    }
+  } catch {
+    // keep defaults
+  }
+  return result;
+}
+
+export function NotificationPreferencesForm({ settings }: { settings: SettingsRow }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [prefs, setPrefs] = useState<Record<string, boolean>>(() =>
+    parsePrefs(settings.notification_preferences)
+  );
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const result = await updateNotificationPreferencesAction(prefs);
+      if (!result.ok) {
+        toast.error("Could not save notification preferences", result.error);
+        return;
+      }
+      toast.success(result.message ?? "Saved");
+      router.refresh();
+    } catch {
+      toast.error("Network error", "Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3.5">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {NOTIFICATION_PREF_ITEMS.map((item) => (
+          <label
+            key={item.key}
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-[#f8faf8] px-3 py-2.5"
+          >
+            <input
+              type="checkbox"
+              checked={prefs[item.key] !== false}
+              onChange={(event) =>
+                setPrefs((prev) => ({ ...prev, [item.key]: event.target.checked }))
+              }
+              className="mt-0.5 h-4 w-4 accent-[#047857]"
+            />
+            <span className="text-xs leading-snug">
+              <strong className="block text-[0.8rem] font-bold text-ink">{item.label}</strong>
+              <span className="text-ink-mute">{item.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="flex justify-end">
+        <Button size="sm" loading={saving} onClick={submit}>
+          <Save size={14} /> Save notification preferences
         </Button>
       </div>
     </div>

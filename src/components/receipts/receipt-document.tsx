@@ -1,6 +1,8 @@
 import { LogoMark } from "@/components/brand/logo";
 import { StatusBadge } from "@/components/ui/primitives";
-import { formatDateTime, formatInr, formatNpr, formatRate } from "@/lib/format";
+import { formatCurrency, formatDateTime } from "@/lib/format";
+import { pairRateText } from "@/lib/rates";
+import { commissionLabel, transactionDisplay } from "@/lib/transaction-display";
 import type { SettingsRow, TransactionRow } from "@/lib/types";
 
 export function ReceiptDocument({
@@ -11,14 +13,24 @@ export function ReceiptDocument({
   txn: TransactionRow;
 }) {
   const precision = settings.currency_precision;
-  const rows: { label: string; value: string; strong?: boolean; tone?: "muted" | "accent" }[] = [
-    { label: "NPR received", value: formatNpr(txn.npr_minor, precision) },
-    { label: "Market rate", value: `${formatRate(txn.rate)} NPR per INR` },
-    { label: "Gross INR", value: formatInr(txn.gross_inr_minor, precision) },
-    { label: "Customer rate", value: `${formatRate(txn.customer_rate)} NPR per INR` },
+  const d = transactionDisplay(txn);
+  const isPercentage = d.commissionMethod === "percentage";
+  const commissionSign =
+    d.fromCurrency === "INR" && d.toCurrency === "NPR" && !isPercentage ? "+ " : "− ";
+  const rows: { label: string; value: string; tone?: "muted" | "accent" }[] = [
+    { label: `${d.fromCurrency} received`, value: formatCurrency(d.fromMinor, d.fromCurrency, precision) },
     {
-      label: "Batta (commission)",
-      value: `− ${formatInr(txn.commission_inr_minor, precision)}`,
+      label: "Market rate",
+      value: pairRateText(d.fromCurrency, d.toCurrency, d.marketRate),
+    },
+    { label: `Gross ${d.toCurrency}`, value: formatCurrency(d.grossToMinor, d.toCurrency, precision) },
+    {
+      label: isPercentage ? "Effective customer rate" : "Customer rate",
+      value: pairRateText(d.fromCurrency, d.toCurrency, d.businessRate),
+    },
+    {
+      label: commissionLabel(d),
+      value: `${commissionSign}${formatCurrency(d.commissionToMinor, d.toCurrency, precision)}`,
       tone: "muted",
     },
   ];
@@ -44,7 +56,7 @@ export function ReceiptDocument({
                 {settings.business_name}
               </p>
               <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-emerald-100/55">
-                NexaExchange · NPR → INR
+                NexaExchange · {d.fromCurrency} → {d.toCurrency}
               </p>
             </div>
           </div>
@@ -82,19 +94,21 @@ export function ReceiptDocument({
           {rows.map((row) => (
             <div key={row.label} className="flex items-center justify-between gap-4 py-2.5">
               <span className="text-sm text-ink-soft">{row.label}</span>
-              <span className="nums text-sm font-semibold text-ink">{row.value}</span>
+              <span className="nums text-right text-sm font-semibold text-ink">{row.value}</span>
             </div>
           ))}
           <div className="flex items-center justify-between gap-4 py-3">
-            <span className="text-sm font-bold text-ink">Final INR paid</span>
+            <span className="text-sm font-bold text-ink">Final {d.toCurrency} paid</span>
             <span className="nums text-lg font-extrabold text-brand-dark">
-              {formatInr(txn.actual_paid_minor, precision)}
+              {formatCurrency(d.actualPaidToMinor, d.toCurrency, precision)}
             </span>
           </div>
-          {txn.actual_paid_minor !== txn.final_payable_minor ? (
+          {d.actualPaidToMinor !== d.payableToMinor ? (
             <div className="flex items-center justify-between gap-4 py-2.5">
               <span className="text-xs text-ink-mute">Calculated payable</span>
-              <span className="nums text-xs text-ink-soft">{formatInr(txn.final_payable_minor, precision)}</span>
+              <span className="nums text-xs text-ink-soft">
+                {formatCurrency(d.payableToMinor, d.toCurrency, precision)}
+              </span>
             </div>
           ) : null}
         </div>
@@ -116,9 +130,9 @@ export function ReceiptDocument({
             </p>
           </div>
           <div className="text-right text-[0.66rem] text-ink-mute">
-            <p>Batta earned by business</p>
+            <p>{isPercentage ? "Commission" : "Batta"} earned by business</p>
             <p className="nums text-xs font-bold text-ink-soft">
-              {formatInr(txn.commission_inr_minor, precision)}
+              {formatCurrency(d.commissionToMinor, d.toCurrency, precision)}
             </p>
           </div>
         </div>

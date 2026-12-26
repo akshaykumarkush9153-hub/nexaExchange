@@ -14,10 +14,11 @@ export interface CustomerWithStats extends CustomerRow {
 export interface CustomerInput {
   name: string;
   phone: string;
+  address?: string;
   notes: string;
 }
 
-export function listCustomers(userId: string, search = ""): CustomerWithStats[] {
+export async function listCustomers(userId: string, search = ""): Promise<CustomerWithStats[]> {
   const db = getDb();
   const term = search.trim();
   const like = `%${term}%`;
@@ -31,22 +32,28 @@ export function listCustomers(userId: string, search = ""): CustomerWithStats[] 
         MAX(t.occurred_at) AS last_txn_at
        FROM customers c
        LEFT JOIN transactions t ON t.customer_id = c.id AND t.user_id = c.user_id
-       WHERE c.user_id = ? ${term ? "AND (c.name LIKE ? OR c.phone LIKE ?)" : ""}
+       WHERE c.user_id = ? ${term ? "AND (c.name ILIKE ? OR c.phone ILIKE ?)" : ""}
        GROUP BY c.id
-       ORDER BY c.name COLLATE NOCASE ASC`
+       ORDER BY LOWER(c.name) ASC`
     )
-    .all(...(term ? [userId, like, like] : [userId])) as unknown as CustomerWithStats[];
+    .all<CustomerWithStats>(...(term ? [userId, like, like] : [userId]));
 }
 
-export function getCustomer(userId: string, customerId: string): CustomerRow | undefined {
+export async function getCustomer(
+  userId: string,
+  customerId: string
+): Promise<CustomerRow | undefined> {
   return getDb()
     .prepare("SELECT * FROM customers WHERE id = ? AND user_id = ?")
-    .get(customerId, userId) as CustomerRow | undefined;
+    .get<CustomerRow>(customerId, userId);
 }
 
-export function getCustomerStats(userId: string, customerId: string): CustomerWithStats | undefined {
+export async function getCustomerStats(
+  userId: string,
+  customerId: string
+): Promise<CustomerWithStats | undefined> {
   const db = getDb();
-  const row = db
+  return db
     .prepare(
       `SELECT c.*,
         COUNT(t.id) AS tx_count,
@@ -59,76 +66,90 @@ export function getCustomerStats(userId: string, customerId: string): CustomerWi
        WHERE c.id = ? AND c.user_id = ?
        GROUP BY c.id`
     )
-    .get(customerId, userId) as CustomerWithStats | undefined;
-  return row;
+    .get<CustomerWithStats>(customerId, userId);
 }
 
-export function getCustomerTransactions(userId: string, customerId: string): TransactionRow[] {
+export async function getCustomerTransactions(
+  userId: string,
+  customerId: string
+): Promise<TransactionRow[]> {
   return getDb()
     .prepare(
       `SELECT * FROM transactions
        WHERE user_id = ? AND customer_id = ?
        ORDER BY occurred_at DESC`
     )
-    .all(userId, customerId) as unknown as TransactionRow[];
+    .all<TransactionRow>(userId, customerId);
 }
 
-export function listCustomerOptions(userId: string): Pick<CustomerRow, "id" | "name" | "phone">[] {
-  const rows = getDb()
-    .prepare("SELECT id, name, phone FROM customers WHERE user_id = ? ORDER BY name COLLATE NOCASE ASC")
-    .all(userId) as unknown as Pick<CustomerRow, "id" | "name" | "phone">[];
+export async function listCustomerOptions(
+  userId: string
+): Promise<Pick<CustomerRow, "id" | "name" | "phone">[]> {
+  const rows = await getDb()
+    .prepare("SELECT id, name, phone FROM customers WHERE user_id = ? ORDER BY LOWER(name) ASC")
+    .all<Pick<CustomerRow, "id" | "name" | "phone">>(userId);
   return rows.map((row) => ({ id: row.id, name: row.name, phone: row.phone }));
 }
 
-export function createCustomer(userId: string, input: CustomerInput): CustomerRow {
+export async function createCustomer(userId: string, input: CustomerInput): Promise<CustomerRow> {
   const name = input.name.trim();
   if (name.length < 2) throw new ServiceError("Enter the customer name.");
   if (name.length > 120) throw new ServiceError("Customer name is too long.");
   const phone = input.phone.trim();
+  const address = (input.address ?? "").trim();
   const notes = input.notes.trim();
   const id = newId("cus");
   const now = nowIso();
 
-  withTransaction((db) => {
-    const duplicate = db
-      .prepare("SELECT id FROM customers WHERE user_id = ? AND name = ? COLLATE NOCASE AND phone = ?")
-      .get(userId, name, phone) as { id: string } | undefined;
+  await withTransaction(async (db) => {
+    const duplicate = await db
+      .prepare("SELECT id FROM customers WHERE user_id = ? AND LOWER(name) = LOWER(?) AND phone = ?")
+      .get<{ id: string }>(userId, name, phone);
     if (duplicate) throw new ServiceError("A customer with this name and phone already exists.");
-    db.prepare(
-      `INSERT INTO customers (id, user_id, name, phone, notes, is_demo, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
-    ).run(id, userId, name, phone, notes, now, now);
-    logAudit(db, userId, "customer", id, "created", { name, phone });
+    await db
+      .prepare(
+        `INSERT INTO customers (id, user_id, name, phone, address, notes, is_demo, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      )
+      .run(id, userId, name, phone, address, notes, now, now);
+    await logAudit(db, userId, "customer", id, "created", { name, phone, address });
   });
-  return getCustomer(userId, id) as CustomerRow;
+  return (await getCustomer(userId, id)) as CustomerRow;
 }
 
-export function updateCustomer(userId: string, customerId: string, input: CustomerInput): void {
+export async function updateCustomer(
+  userId: string,
+  customerId: string,
+  input: CustomerInput
+): Promise<void> {
   const name = input.name.trim();
   if (name.length < 2) throw new ServiceError("Enter the customer name.");
-  withTransaction((db) => {
-    const existing = db
+  const address = (input.address ?? "").trim();
+  await withTransaction(async (db) => {
+    const existing = await db
       .prepare("SELECT * FROM customers WHERE id = ? AND user_id = ?")
-      .get(customerId, userId) as CustomerRow | undefined;
+      .get<CustomerRow>(customerId, userId);
     if (!existing) throw new ServiceError("Customer not found.");
-    db.prepare(
-      `UPDATE customers SET name = ?, phone = ?, notes = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-    ).run(name, input.phone.trim(), input.notes.trim(), nowIso(), customerId, userId);
-    logAudit(db, userId, "customer", customerId, "updated", {
-      before: { name: existing.name, phone: existing.phone },
-      after: { name, phone: input.phone.trim() },
+    await db
+      .prepare(
+        `UPDATE customers SET name = ?, phone = ?, address = ?, notes = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+      )
+      .run(name, input.phone.trim(), address, input.notes.trim(), nowIso(), customerId, userId);
+    await logAudit(db, userId, "customer", customerId, "updated", {
+      before: { name: existing.name, phone: existing.phone, address: existing.address ?? "" },
+      after: { name, phone: input.phone.trim(), address },
     });
   });
 }
 
-export function deleteCustomer(userId: string, customerId: string): void {
-  withTransaction((db) => {
-    const existing = db
+export async function deleteCustomer(userId: string, customerId: string): Promise<void> {
+  await withTransaction(async (db) => {
+    const existing = await db
       .prepare("SELECT * FROM customers WHERE id = ? AND user_id = ?")
-      .get(customerId, userId) as CustomerRow | undefined;
+      .get<CustomerRow>(customerId, userId);
     if (!existing) throw new ServiceError("Customer not found.");
-    db.prepare("DELETE FROM customers WHERE id = ? AND user_id = ?").run(customerId, userId);
-    logAudit(db, userId, "customer", customerId, "deleted", {
+    await db.prepare("DELETE FROM customers WHERE id = ? AND user_id = ?").run(customerId, userId);
+    await logAudit(db, userId, "customer", customerId, "deleted", {
       name: existing.name,
       phone: existing.phone,
       note: "Transaction history is preserved with the customer snapshot.",

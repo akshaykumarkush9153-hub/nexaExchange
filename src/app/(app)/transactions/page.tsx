@@ -17,15 +17,19 @@ import { DeleteTransactionButton } from "@/components/transactions/delete-transa
 import { requireUserWithSettings } from "@/lib/services/auth";
 import { listTransactions, type TransactionSort } from "@/lib/services/transactions";
 import { presetRange } from "@/lib/dates";
-import { formatDateTime, formatInr, formatNpr, formatRate } from "@/lib/format";
+import { formatCurrency, formatDateTime, formatInr } from "@/lib/format";
+import { formatPairRate } from "@/lib/rates";
+import { transactionDisplay } from "@/lib/transaction-display";
 import { PAGE_SIZE, TRANSACTION_STATUSES, TRANSACTION_STATUS_LABELS } from "@/lib/constants";
 import type { TransactionStatus } from "@/lib/constants";
+import { CURRENCY_CATALOG, isSupportedCurrency } from "@/lib/currencies";
 
 export const metadata: Metadata = { title: "Transactions" };
 
 type SearchParams = {
   q?: string;
   status?: string;
+  currency?: string;
   sort?: string;
   range?: string;
   from?: string;
@@ -55,6 +59,8 @@ export default async function TransactionsPage({
   const status: TransactionStatus | "all" = (TRANSACTION_STATUSES as readonly string[]).includes(statusParam)
     ? (statusParam as TransactionStatus)
     : "all";
+  const currencyParam = (params.currency ?? "").trim().toUpperCase();
+  const currency = isSupportedCurrency(currencyParam) ? currencyParam : "all";
   const sortKeys = Object.keys(SORT_LABELS) as TransactionSort[];
   const sortParam = params.sort ?? "";
   const sort: TransactionSort = sortKeys.includes(sortParam as TransactionSort)
@@ -65,18 +71,20 @@ export default async function TransactionsPage({
   const filters = {
     search,
     status,
+    currency: currency === "all" ? undefined : currency,
     fromKey: range.fromKey,
     toKey: range.toKey,
     sort,
   };
-  const { rows, total } = listTransactions(user.id, { ...filters, page, pageSize: PAGE_SIZE });
-  const allRows = listTransactions(user.id, { ...filters, page: 1, pageSize: 1000 }).rows;
+  const { rows, total } = await listTransactions(user.id, { ...filters, page, pageSize: PAGE_SIZE });
+  const allRows = (await listTransactions(user.id, { ...filters, page: 1, pageSize: 1000 })).rows;
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
 
   const pageUrl = (target: number) => {
     const sp = new URLSearchParams();
     if (search) sp.set("q", search);
     if (status !== "all") sp.set("status", status);
+    if (currency !== "all") sp.set("currency", currency);
     if (sort !== "date-desc") sp.set("sort", sort);
     sp.set("range", range.preset);
     if (range.preset === "custom") {
@@ -96,30 +104,39 @@ export default async function TransactionsPage({
         { key: "date", label: "Date & time" },
         { key: "customer", label: "Customer" },
         { key: "phone", label: "Phone" },
-        { key: "npr", label: "NPR amount", align: "right" },
+        { key: "pair", label: "Currency pair" },
+        { key: "fromAmount", label: "Amount received", align: "right" },
         { key: "rate", label: "Market rate", align: "right" },
         { key: "customerRate", label: "Customer rate", align: "right" },
-        { key: "gross", label: "Gross INR", align: "right" },
-        { key: "commission", label: "Batta INR", align: "right" },
-        { key: "paid", label: "Paid INR", align: "right" },
+        { key: "method", label: "Commission method" },
+        { key: "gross", label: "Gross (target)", align: "right" },
+        { key: "commission", label: "Batta (target)", align: "right" },
+        { key: "paid", label: "Paid (target)", align: "right" },
+        { key: "commissionInr", label: "Batta INR value", align: "right" },
         { key: "status", label: "Status" },
         { key: "payment", label: "Payment" },
       ],
-      rows: allRows.map((txn) => ({
-        id: txn.id,
-        receipt: txn.receipt_no,
-        date: formatDateTime(txn.occurred_at),
-        customer: txn.customer_name || "Walk-in",
-        phone: txn.customer_phone,
-        npr: formatNpr(txn.npr_minor, settings.currency_precision),
-        rate: formatRate(txn.rate),
-        customerRate: formatRate(txn.customer_rate),
-        gross: formatInr(txn.gross_inr_minor, settings.currency_precision),
-        commission: formatInr(txn.commission_inr_minor, settings.currency_precision),
-        paid: formatInr(txn.actual_paid_minor, settings.currency_precision),
-        status: TRANSACTION_STATUS_LABELS[txn.status],
-        payment: txn.payment_method,
-      })),
+      rows: allRows.map((txn) => {
+        const d = transactionDisplay(txn);
+        return {
+          id: txn.id,
+          receipt: txn.receipt_no,
+          date: formatDateTime(txn.occurred_at),
+          customer: txn.customer_name || "Walk-in",
+          phone: txn.customer_phone,
+          pair: `${d.fromCurrency} → ${d.toCurrency}`,
+          fromAmount: formatCurrency(d.fromMinor, d.fromCurrency, settings.currency_precision),
+          rate: formatPairRate(d.marketRate),
+          customerRate: formatPairRate(d.businessRate),
+          method: d.commissionMethod === "percentage" ? `${d.commissionPercent}% deduction` : "Batta (rate spread)",
+          gross: formatCurrency(d.grossToMinor, d.toCurrency, settings.currency_precision),
+          commission: formatCurrency(d.commissionToMinor, d.toCurrency, settings.currency_precision),
+          paid: formatCurrency(d.actualPaidToMinor, d.toCurrency, settings.currency_precision),
+          commissionInr: formatInr(txn.commission_inr_minor, settings.currency_precision),
+          status: TRANSACTION_STATUS_LABELS[txn.status],
+          payment: txn.payment_method,
+        };
+      }),
     },
   ];
 
@@ -178,6 +195,14 @@ export default async function TransactionsPage({
                 </option>
               ))}
             </Select>
+            <Select name="currency" defaultValue={currency} className="h-10 md:w-36" aria-label="Filter by currency">
+              <option value="all">All currencies</option>
+              {CURRENCY_CATALOG.map((info) => (
+                <option key={info.code} value={info.code}>
+                  {info.code}
+                </option>
+              ))}
+            </Select>
             <Select name="sort" defaultValue={sort} className="h-10 md:w-44" aria-label="Sort transactions">
               {(Object.keys(SORT_LABELS) as TransactionSort[]).map((value) => (
                 <option key={value} value={value}>
@@ -219,65 +244,77 @@ export default async function TransactionsPage({
                   <tr>
                     <th>Transaction</th>
                     <th className="hidden md:table-cell">Customer</th>
-                    <th className="cell-right">NPR</th>
-                    <th className="cell-right">Gross INR</th>
+                    <th>Pair</th>
+                    <th className="cell-right">Received</th>
                     <th className="cell-right hidden lg:table-cell">Commission</th>
-                    <th className="cell-right">Paid INR</th>
+                    <th className="cell-right">Paid out</th>
                     <th>Status</th>
                     <th className="cell-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((txn) => (
-                    <tr key={txn.id}>
-                      <td>
-                        <Link href={`/transactions/${txn.id}`} className="block">
-                          <span className="nums block text-xs font-bold text-ink hover:text-brand-dark">
-                            {txn.id}
+                  {rows.map((txn) => {
+                    const d = transactionDisplay(txn);
+                    return (
+                      <tr key={txn.id}>
+                        <td>
+                          <Link href={`/transactions/${txn.id}`} className="block">
+                            <span className="nums block text-xs font-bold text-ink hover:text-brand-dark">
+                              {txn.id}
+                            </span>
+                            <span className="block text-[0.7rem] text-ink-mute">
+                              {formatDateTime(txn.occurred_at)}
+                            </span>
+                          </Link>
+                        </td>
+                        <td className="hidden md:table-cell">
+                          <span className="block text-sm font-medium text-ink">
+                            {txn.customer_name || "Walk-in"}
                           </span>
-                          <span className="block text-[0.7rem] text-ink-mute">{formatDateTime(txn.occurred_at)}</span>
-                        </Link>
-                      </td>
-                      <td className="hidden md:table-cell">
-                        <span className="block text-sm font-medium text-ink">
-                          {txn.customer_name || "Walk-in"}
-                        </span>
-                        {txn.customer_phone ? (
-                          <span className="block text-[0.7rem] text-ink-mute">{txn.customer_phone}</span>
-                        ) : null}
-                      </td>
-                      <td className="cell-right nums text-sm text-ink-soft">
-                        {formatNpr(txn.npr_minor, settings.currency_precision)}
-                      </td>
-                      <td className="cell-right nums text-sm text-ink-soft">
-                        {formatInr(txn.gross_inr_minor, settings.currency_precision)}
-                      </td>
-                      <td className="cell-right nums hidden text-sm text-ink-soft lg:table-cell">
-                        {formatInr(txn.commission_inr_minor, settings.currency_precision)}
-                      </td>
-                      <td className="cell-right nums text-sm font-bold text-ink">
-                        {formatInr(txn.actual_paid_minor, settings.currency_precision)}
-                      </td>
-                      <td>
-                        <StatusBadge status={txn.status} />
-                      </td>
-                      <td>
-                        <div className="flex items-center justify-end gap-1">
-                          <Link href={`/transactions/${txn.id}`}>
-                            <Button size="sm" variant="ghost">
-                              View
-                            </Button>
-                          </Link>
-                          <Link href={`/transactions/${txn.id}/receipt`} className="hidden sm:block">
-                            <Button size="sm" variant="ghost">
-                              Receipt
-                            </Button>
-                          </Link>
-                          <DeleteTransactionButton transactionId={txn.id} label="" />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          {txn.customer_phone ? (
+                            <span className="block text-[0.7rem] text-ink-mute">{txn.customer_phone}</span>
+                          ) : null}
+                        </td>
+                        <td className="cell-nowrap">
+                          <span className="text-xs font-bold text-ink">{d.fromCurrency}</span>
+                          <span className="mx-1 text-ink-mute">→</span>
+                          <span className="text-xs font-bold text-ink">{d.toCurrency}</span>
+                        </td>
+                        <td className="cell-right nums text-sm text-ink-soft">
+                          {formatCurrency(d.fromMinor, d.fromCurrency, settings.currency_precision)}
+                        </td>
+                        <td className="cell-right nums hidden text-sm text-ink-soft lg:table-cell">
+                          <span className="block">
+                            {formatCurrency(d.commissionToMinor, d.toCurrency, settings.currency_precision)}
+                          </span>
+                          <span className="block text-[0.65rem] font-semibold text-ink-mute">
+                            {d.commissionMethod === "percentage" ? `${d.commissionPercent}% deduction` : "Batta"}
+                          </span>
+                        </td>
+                        <td className="cell-right nums text-sm font-bold text-ink">
+                          {formatCurrency(d.actualPaidToMinor, d.toCurrency, settings.currency_precision)}
+                        </td>
+                        <td>
+                          <StatusBadge status={txn.status} />
+                        </td>
+                        <td>
+                          <div className="flex items-center justify-end gap-1">
+                            <Link href={`/transactions/${txn.id}`}>
+                              <Button size="sm" variant="ghost">
+                                View
+                              </Button>
+                            </Link>
+                            <Link href={`/transactions/${txn.id}/receipt`} className="hidden sm:block">
+                              <Button size="sm" variant="ghost">
+                                Receipt
+                              </Button>
+                            </Link>
+                            <DeleteTransactionButton transactionId={txn.id} label="" />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

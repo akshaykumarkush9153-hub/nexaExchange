@@ -3,8 +3,11 @@ import { History, LockKeyhole, ShieldCheck, Store } from "lucide-react";
 import { Badge, Card, PageHeader, SectionHeading } from "@/components/ui/primitives";
 import {
   BusinessForm,
+  ClosingSettingsForm,
+  CurrencyOpeningForm,
   ExchangeDefaultsForm,
   FinancialSettingsForm,
+  NotificationPreferencesForm,
   PasswordForm,
   ProfileForm,
   RecoveryPhraseForm,
@@ -12,6 +15,7 @@ import {
 import { DataPanel } from "@/components/settings/data-panel";
 import { requireUserWithSettings } from "@/lib/services/auth";
 import { listAuditLogs } from "@/lib/services/audit";
+import { getCashAccounts } from "@/lib/services/cash";
 import { getDb } from "@/lib/db";
 import type { AuditLogRow } from "@/lib/types";
 import { formatDateTime } from "@/lib/format";
@@ -23,6 +27,9 @@ const ENTITY_LABELS: Record<string, string> = {
   expense: "Expense",
   customer: "Customer",
   cash_movement: "Cash",
+  cash_account: "Cash account",
+  daily_closing: "Daily closing",
+  exchange_rate: "Rate",
   business_settings: "Settings",
   account: "Account",
   system: "System",
@@ -33,6 +40,9 @@ const ENTITY_TONES: Record<string, "brand" | "amber" | "sky" | "neutral" | "dark
   expense: "amber",
   customer: "sky",
   cash_movement: "neutral",
+  cash_account: "neutral",
+  daily_closing: "brand",
+  exchange_rate: "sky",
   business_settings: "dark",
   account: "neutral",
   system: "dark",
@@ -60,13 +70,14 @@ function summarizeDetails(row: AuditLogRow): string {
 export default async function SettingsPage() {
   const { user, settings } = await requireUserWithSettings();
   const db = getDb();
-  const account = db
+  const account = await db
     .prepare("SELECT recovery_hash, is_demo FROM users WHERE id = ?")
-    .get(user.id) as unknown as { recovery_hash: string | null; is_demo: number } | undefined;
-  const demoRow = db
+    .get<{ recovery_hash: string | null; is_demo: number }>(user.id);
+  const demoRow = await db
     .prepare("SELECT COUNT(*) AS count FROM transactions WHERE user_id = ? AND is_demo = 1")
-    .get(user.id) as unknown as { count: number };
-  const logs = listAuditLogs(user.id, 30);
+    .get<{ count: number }>(user.id);
+  const logs = await listAuditLogs(user.id, 30);
+  const accounts = await getCashAccounts(user.id);
   const plainSettings = { ...settings };
 
   return (
@@ -111,6 +122,33 @@ export default async function SettingsPage() {
 
           <Card className="p-4 sm:p-5">
             <SectionHeading
+              title="Other currency accounts"
+              subtitle="Opening balances for every other supported currency ledger"
+            />
+            <div className="mt-4">
+              <CurrencyOpeningForm accounts={accounts} />
+            </div>
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <SectionHeading title="Daily closing" subtitle="Rules applied when you close the business day" />
+            <div className="mt-4">
+              <ClosingSettingsForm settings={plainSettings} />
+            </div>
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <SectionHeading
+              title="Notification preferences"
+              subtitle="Choose which in-app alerts are shown on the Notifications page"
+            />
+            <div className="mt-4">
+              <NotificationPreferencesForm settings={plainSettings} />
+            </div>
+          </Card>
+
+          <Card className="p-4 sm:p-5">
+            <SectionHeading
               title="Account"
               subtitle="Profile, password and recovery phrase"
               action={<LockKeyhole size={16} className="text-ink-mute" />}
@@ -137,7 +175,7 @@ export default async function SettingsPage() {
           <Card className="p-4 sm:p-5">
             <SectionHeading title="Data backup & restore" subtitle="Export or recover your records" />
             <div className="mt-4">
-              <DataPanel demoTransactionCount={demoRow.count} />
+              <DataPanel demoTransactionCount={demoRow?.count ?? 0} />
             </div>
           </Card>
 

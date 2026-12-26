@@ -16,7 +16,7 @@ export async function createCustomerAction(input: CustomerInput): Promise<
   try {
     const user = await requireUser();
     const data = customerInputSchema.parse(input);
-    const created = createCustomer(user.id, data);
+    const created = await createCustomer(user.id, data);
     return {
       ok: true,
       message: "Customer added.",
@@ -34,7 +34,7 @@ export async function updateCustomerAction(
   try {
     const user = await requireUser();
     const data = customerInputSchema.parse(input);
-    updateCustomer(user.id, customerId, data);
+    await updateCustomer(user.id, customerId, data);
     return { ok: true, message: "Customer updated." };
   } catch (error) {
     return actionFailure(error);
@@ -44,7 +44,7 @@ export async function updateCustomerAction(
 export async function deleteCustomerAction(customerId: string): Promise<ActionResult> {
   try {
     const user = await requireUser();
-    deleteCustomer(user.id, customerId);
+    await deleteCustomer(user.id, customerId);
     return { ok: true, message: "Customer deleted. Historical transactions were kept." };
   } catch (error) {
     return actionFailure(error);

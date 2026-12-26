@@ -76,8 +76,10 @@ export type RangePreset =
   | "today"
   | "yesterday"
   | "last7"
+  | "last30"
   | "this-month"
   | "last-month"
+  | "this-year"
   | "custom";
 
 export interface DateRange {
@@ -128,6 +130,14 @@ export function presetRange(
     case "last7": {
       const from = addDaysToKey(today, -6);
       return makeRange("last7", from, today, "Last 7 days");
+    }
+    case "last30": {
+      const from = addDaysToKey(today, -29);
+      return makeRange("last30", from, today, "Last 30 days");
+    }
+    case "this-year": {
+      const from = `${year}-01-01`;
+      return makeRange("this-year", from, today, "This year");
     }
     case "this-month": {
       const from = `${today.slice(0, 7)}-01`;

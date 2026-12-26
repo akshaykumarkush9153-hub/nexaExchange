@@ -42,3 +42,10 @@ yarn-error.log*
 next-env.d.ts
 
 /data
+
+.vercel
+.env*
+
+# local logs and binaries
+/logs
+/tools

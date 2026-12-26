@@ -39,7 +39,7 @@ export async function loginAction(input: { email: string; password: string }): P
     if (!checkRateLimit(data.email.toLowerCase())) {
       return { ok: false, error: "Too many login attempts. Please wait a few minutes and try again." };
     }
-    const user = authenticate(data.email, data.password);
+    const user = await authenticate(data.email, data.password);
     await setSessionCookie(user.id);
   } catch (error) {
     return actionFailure(error);
@@ -56,7 +56,7 @@ export async function registerAction(input: {
 }): Promise<ActionResult> {
   try {
     const data = registerSchema.parse(input);
-    const user = registerOwner(data);
+    const user = await registerOwner(data);
     await setSessionCookie(user.id);
   } catch (error) {
     return actionFailure(error);
@@ -76,7 +76,7 @@ export async function resetPasswordAction(input: {
 }): Promise<ActionResult> {
   try {
     const data = resetPasswordSchema.parse(input);
-    resetPasswordWithRecovery(data.email, data.recoveryPhrase, data.newPassword);
+    await resetPasswordWithRecovery(data.email, data.recoveryPhrase, data.newPassword);
     return { ok: true, message: "Password updated. You can now sign in with your new password." };
   } catch (error) {
     return actionFailure(error);
@@ -90,7 +90,7 @@ export async function changePasswordAction(input: {
   try {
     const user = await requireUser();
     const data = changePasswordSchema.parse(input);
-    changePassword(user.id, data.currentPassword, data.newPassword);
+    await changePassword(user.id, data.currentPassword, data.newPassword);
     return { ok: true, message: "Password updated successfully." };
   } catch (error) {
     return actionFailure(error);
@@ -101,7 +101,7 @@ export async function setRecoveryPhraseAction(input: { phrase: string }): Promis
   try {
     const user = await requireUser();
     const data = recoveryPhraseSchema.parse(input);
-    setRecoveryPhrase(user.id, data.phrase);
+    await setRecoveryPhrase(user.id, data.phrase);
     return { ok: true, message: "Recovery phrase updated." };
   } catch (error) {
     return actionFailure(error);

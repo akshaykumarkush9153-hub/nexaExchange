@@ -25,7 +25,7 @@ export default async function CustomersPage({
   const { user, settings } = await requireUserWithSettings();
   const { q } = await searchParams;
   const search = q?.trim() ?? "";
-  const customers = listCustomers(user.id, search);
+  const customers = await listCustomers(user.id, search);
   const precision = settings.currency_precision;
 
   const activeCount = customers.filter((customer) => customer.tx_count > 0).length;
@@ -138,6 +138,7 @@ export default async function CustomersPage({
                             id: customer.id,
                             name: customer.name,
                             phone: customer.phone,
+                            address: customer.address,
                             notes: customer.notes,
                           }}
                           triggerLabel=""

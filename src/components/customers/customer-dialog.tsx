@@ -13,6 +13,7 @@ export interface CustomerDialogCustomer {
   name: string;
   phone: string;
   notes: string;
+  address?: string;
 }
 
 export function CustomerDialog({
@@ -33,12 +34,14 @@ export function CustomerDialog({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(customer?.name ?? "");
   const [phone, setPhone] = useState(customer?.phone ?? "");
+  const [address, setAddress] = useState(customer?.address ?? "");
   const [notes, setNotes] = useState(customer?.notes ?? "");
   const [saving, setSaving] = useState(false);
 
   const openDialog = () => {
     setName(customer?.name ?? "");
     setPhone(customer?.phone ?? "");
+    setAddress(customer?.address ?? "");
     setNotes(customer?.notes ?? "");
     setOpen(true);
   };
@@ -50,7 +53,7 @@ export function CustomerDialog({
     }
     setSaving(true);
     try {
-      const input = { name: name.trim(), phone: phone.trim(), notes: notes.trim() };
+      const input = { name: name.trim(), phone: phone.trim(), address: address.trim() || undefined, notes: notes.trim() };
       const result =
         mode === "create"
           ? await createCustomerAction(input)
@@ -116,12 +119,21 @@ export function CustomerDialog({
               onChange={(event) => setPhone(event.target.value)}
             />
           </Field>
+          <Field label="Address" htmlFor="customer-address" hint="Optional">
+            <Input
+              id="customer-address"
+              value={address}
+              maxLength={240}
+              placeholder="e.g. Bagbazar, Kathmandu"
+              onChange={(event) => setAddress(event.target.value)}
+            />
+          </Field>
           <Field label="Notes" htmlFor="customer-notes" hint="Optional internal notes">
             <Textarea
               id="customer-notes"
               value={notes}
               maxLength={1000}
-              placeholder="Preferences, address, usual amounts…"
+              placeholder="Preferences, usual amounts…"
               onChange={(event) => setNotes(event.target.value)}
             />
           </Field>

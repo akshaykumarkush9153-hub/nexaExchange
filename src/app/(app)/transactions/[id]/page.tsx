@@ -15,7 +15,10 @@ import { DeleteTransactionButton } from "@/components/transactions/delete-transa
 import { getTransaction, getTransactionCashMovements } from "@/lib/services/transactions";
 import { listAuditLogs } from "@/lib/services/audit";
 import { requireUserWithSettings } from "@/lib/services/auth";
-import { formatDateTime, formatInr, formatMoney, formatNpr, formatRate } from "@/lib/format";
+import { formatCurrency, formatDateTime } from "@/lib/format";
+import { pairRateText } from "@/lib/rates";
+import { commissionLabel, transactionDisplay } from "@/lib/transaction-display";
+import { TRANSACTION_STATUS_LABELS } from "@/lib/constants";
 
 export const metadata: Metadata = { title: "Transaction" };
 
@@ -26,12 +29,13 @@ export default async function TransactionDetailPage({
 }) {
   const { user, settings } = await requireUserWithSettings();
   const { id } = await params;
-  const txn = getTransaction(user.id, id);
+  const txn = await getTransaction(user.id, id);
   if (!txn) notFound();
 
-  const movements = getTransactionCashMovements(user.id, txn.id);
-  const audit = listAuditLogs(user.id, 20, { entityType: "transaction", entityId: txn.id });
+  const movements = await getTransactionCashMovements(user.id, txn.id);
+  const audit = await listAuditLogs(user.id, 20, { entityType: "transaction", entityId: txn.id });
   const precision = settings.currency_precision;
+  const d = transactionDisplay(txn);
 
   return (
     <div className="space-y-4">
@@ -65,22 +69,35 @@ export default async function TransactionDetailPage({
       {txn.status !== "completed" ? (
         <div>
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium leading-relaxed text-amber-800">
-            This transaction is {txn.status}. It is excluded from profit, reports and cash balances until it is
-            marked completed.
+            This transaction is {TRANSACTION_STATUS_LABELS[txn.status]}. It is excluded from profit, reports and cash
+            balances until it is marked completed.
           </div>
         </div>
       ) : null}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Final INR paid" value={formatInr(txn.actual_paid_minor, precision)} variant="brand" />
-        <StatCard label="Batta earned" value={formatInr(txn.commission_inr_minor, precision)} />
-        <StatCard label="NPR received" value={formatNpr(txn.npr_minor, precision)} />
-        <StatCard label="Gross INR" value={formatInr(txn.gross_inr_minor, precision)} />
+        <StatCard
+          label={`Final ${d.toCurrency} paid`}
+          value={formatCurrency(d.actualPaidToMinor, d.toCurrency, precision)}
+          variant="brand"
+        />
+        <StatCard
+          label={commissionLabel(d)}
+          value={formatCurrency(d.commissionToMinor, d.toCurrency, precision)}
+        />
+        <StatCard
+          label={`${d.fromCurrency} received`}
+          value={formatCurrency(d.fromMinor, d.fromCurrency, precision)}
+        />
+        <StatCard label={`Gross ${d.toCurrency}`} value={formatCurrency(d.grossToMinor, d.toCurrency, precision)} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card className="p-4 sm:p-5">
-          <SectionHeading title="Exchange details" subtitle="Original inputs and calculated financial snapshot" />
+          <SectionHeading
+            title="Exchange details"
+            subtitle="Original inputs and calculated financial snapshot"
+          />
           <dl className="mt-4 grid gap-x-6 gap-y-3.5 sm:grid-cols-2">
             <Detail label="Customer" value={
               txn.customer_id ? (
@@ -92,12 +109,43 @@ export default async function TransactionDetailPage({
               )
             } />
             <Detail label="Phone" value={txn.customer_phone || "—"} />
-            <Detail label="Market rate" value={`${formatRate(txn.rate)} NPR per INR`} />
-            <Detail label="Customer rate" value={`${formatRate(txn.customer_rate)} NPR per INR`} />
-            <Detail label="Gross INR" value={formatInr(txn.gross_inr_minor, precision)} />
-            <Detail label="Batta INR" value={formatInr(txn.commission_inr_minor, precision)} />
-            <Detail label="Final INR payable" value={formatInr(txn.final_payable_minor, precision)} />
-            <Detail label="Actual INR paid" value={formatInr(txn.actual_paid_minor, precision)} />
+            <Detail label="Currency pair" value={`${d.fromCurrency} → ${d.toCurrency}`} />
+            <Detail
+              label="Market rate"
+              value={pairRateText(d.fromCurrency, d.toCurrency, d.marketRate)}
+            />
+            <Detail
+              label="Commission method"
+              value={
+                d.commissionMethod === "percentage"
+                  ? `Percentage deduction (${d.commissionPercent}%)`
+                  : "Customer rate with batta"
+              }
+            />
+            <Detail
+              label={d.commissionMethod === "percentage" ? "Effective customer rate" : "Customer rate"}
+              value={pairRateText(d.fromCurrency, d.toCurrency, d.businessRate)}
+            />
+            <Detail
+              label={`${d.fromCurrency} received`}
+              value={formatCurrency(d.fromMinor, d.fromCurrency, precision)}
+            />
+            <Detail label={`Gross ${d.toCurrency}`} value={formatCurrency(d.grossToMinor, d.toCurrency, precision)} />
+            <Detail
+              label={commissionLabel(d)}
+              value={formatCurrency(d.commissionToMinor, d.toCurrency, precision)}
+            />
+            <Detail
+              label={`Final ${d.toCurrency} payable`}
+              value={formatCurrency(d.payableToMinor, d.toCurrency, precision)}
+            />
+            <Detail
+              label={`Actual ${d.toCurrency} paid`}
+              value={formatCurrency(d.actualPaidToMinor, d.toCurrency, precision)}
+            />
+            {!d.isLegacyPair ? (
+              <Detail label="INR equivalent (batta)" value={formatCurrency(txn.commission_inr_minor, "INR", precision)} />
+            ) : null}
             <Detail label="Payment method" value={txn.payment_method} />
             <Detail label="Receipt number" value={txn.receipt_no} />
             <Detail label="Created" value={formatDateTime(txn.created_at)} />
@@ -142,7 +190,7 @@ export default async function TransactionDetailPage({
                       }`}
                     >
                       {movement.direction === "in" ? "+" : "−"}
-                      {formatMoney(movement.amount_minor, movement.currency, precision)}
+                      {formatCurrency(movement.amount_minor, movement.currency, precision)}
                     </span>
                   </li>
                 ))}

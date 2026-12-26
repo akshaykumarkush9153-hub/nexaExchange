@@ -59,10 +59,11 @@ interface TooltipShape {
   label?: string | number;
   payload?: Array<{ name?: string; value?: number; color?: string; dataKey?: string }>;
   currency?: "INR" | "NPR";
+  currencies?: Record<string, "INR" | "NPR">;
   labels?: Record<string, string>;
 }
 
-function ChartTooltip({ active, payload, label, currency = "INR", labels }: TooltipShape) {
+function ChartTooltip({ active, payload, label, currency = "INR", currencies, labels }: TooltipShape) {
   if (!active || !payload || payload.length === 0) return null;
   return (
     <div className="rounded-xl border border-line bg-white px-3 py-2 shadow-lift">
@@ -71,7 +72,9 @@ function ChartTooltip({ active, payload, label, currency = "INR", labels }: Tool
         <p key={item.dataKey} className="nums flex items-center gap-2 text-xs text-ink">
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: item.color }} />
           <span className="text-ink-soft">{labels?.[item.dataKey ?? ""] ?? item.name}:</span>
-          <span className="font-bold">{compact(Number(item.value ?? 0), currency)}</span>
+          <span className="font-bold">
+            {compact(Number(item.value ?? 0), currencies?.[item.dataKey ?? ""] ?? currency)}
+          </span>
         </p>
       ))}
     </div>
@@ -246,6 +249,91 @@ export function YearlyProfitChart({ data }: { data: YearChartPoint[] }) {
         <Bar dataKey="commissionInrMinor" name="Commission" fill={MINT} radius={[5, 5, 0, 0]} maxBarSize={30} />
         <Bar dataKey="netMinor" name="Net profit" fill={BRAND} radius={[5, 5, 0, 0]} maxBarSize={30} />
       </BarChart>
+    </ChartCard>
+  );
+}
+
+export interface CurrencyFlowChartPoint {
+  pair: string;
+  count: number;
+  paidMinor: number;
+}
+
+export function CurrencyFlowChart({ data }: { data: CurrencyFlowChartPoint[] }) {
+  const rows = data.slice(0, 8);
+  const empty = rows.every((point) => point.paidMinor === 0);
+  return (
+    <ChartCard
+      title="Currency-wise exchange flow"
+      subtitle="Paid-out value and count by currency pair in the selected range"
+      empty={empty}
+      height={280}
+    >
+      <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 6" stroke={GRID} horizontal={false} />
+        <XAxis type="number" {...axisProps} tickFormatter={(value) => compact(Number(value), "INR")} />
+        <YAxis type="category" dataKey="pair" width={78} {...axisProps} />
+        <Tooltip
+          content={
+            <ChartTooltip
+              labels={{ paidMinor: "Paid out", count: "Exchanges" }}
+              currencies={{ paidMinor: "INR", count: "INR" }}
+            />
+          }
+          cursor={{ fill: "rgba(4, 120, 87, 0.05)" }}
+        />
+        <Bar dataKey="paidMinor" name="Paid out" fill={BRAND} radius={[0, 5, 5, 0]} maxBarSize={22} />
+      </BarChart>
+    </ChartCard>
+  );
+}
+
+export interface CashBalanceChartPoint {
+  label: string;
+  nprMinor: number;
+  inrMinor: number;
+}
+
+export function CashBalanceChart({ data }: { data: CashBalanceChartPoint[] }) {
+  const empty = data.every((point) => point.nprMinor === 0 && point.inrMinor === 0);
+  return (
+    <ChartCard
+      title="Cash balance movement"
+      subtitle="Closing NPR and INR cash balance per day in the selected range"
+      empty={empty}
+      height={280}
+    >
+      <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 6" stroke={GRID} vertical={false} />
+        <XAxis dataKey="label" {...axisProps} minTickGap={28} />
+        <YAxis {...axisProps} width={58} tickFormatter={(value) => compact(Number(value), "NPR")} />
+        <Tooltip
+          content={
+            <ChartTooltip
+              labels={{ nprMinor: "NPR cash", inrMinor: "INR cash" }}
+              currencies={{ nprMinor: "NPR", inrMinor: "INR" }}
+            />
+          }
+        />
+        <Line
+          type="monotone"
+          dataKey="nprMinor"
+          name="NPR cash"
+          stroke={BRAND}
+          strokeWidth={2.2}
+          dot={false}
+          activeDot={{ r: 3.5 }}
+        />
+        <Line
+          type="monotone"
+          dataKey="inrMinor"
+          name="INR cash"
+          stroke={AMBER}
+          strokeWidth={2.2}
+          dot={false}
+          activeDot={{ r: 3.5 }}
+        />
+      </LineChart>
     </ChartCard>
   );
 }

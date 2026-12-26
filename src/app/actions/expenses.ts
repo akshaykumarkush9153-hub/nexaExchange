@@ -10,6 +10,7 @@ export interface ExpensePayload {
   category: string;
   amount: string;
   currency: "NPR" | "INR";
+  paymentMethod?: string;
   occurredAt: string;
   description: string;
 }
@@ -21,12 +22,13 @@ export async function createExpenseAction(payload: ExpensePayload): Promise<Acti
       category: payload.category,
       amountMinor: 1,
       currency: payload.currency,
+      paymentMethod: payload.paymentMethod ?? "Cash",
       occurredAt: payload.occurredAt,
       description: payload.description,
     });
     const amount = parseAmountToMinor(payload.amount, 2);
     if (!amount.ok) return { ok: false, error: amount.error };
-    createExpense(user.id, { ...base, amountMinor: amount.value });
+    await createExpense(user.id, { ...base, amountMinor: amount.value });
     return { ok: true, message: "Expense recorded." };
   } catch (error) {
     return actionFailure(error);
@@ -43,12 +45,13 @@ export async function updateExpenseAction(
       category: payload.category,
       amountMinor: 1,
       currency: payload.currency,
+      paymentMethod: payload.paymentMethod ?? "Cash",
       occurredAt: payload.occurredAt,
       description: payload.description,
     });
     const amount = parseAmountToMinor(payload.amount, 2);
     if (!amount.ok) return { ok: false, error: amount.error };
-    updateExpense(user.id, expenseId, { ...base, amountMinor: amount.value });
+    await updateExpense(user.id, expenseId, { ...base, amountMinor: amount.value });
     return { ok: true, message: "Expense updated." };
   } catch (error) {
     return actionFailure(error);
@@ -58,7 +61,7 @@ export async function updateExpenseAction(
 export async function deleteExpenseAction(expenseId: string): Promise<ActionResult> {
   try {
     const user = await requireUser();
-    deleteExpense(user.id, expenseId);
+    await deleteExpense(user.id, expenseId);
     return { ok: true, message: "Expense deleted." };
   } catch (error) {
     return actionFailure(error);

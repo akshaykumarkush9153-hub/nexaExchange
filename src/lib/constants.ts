@@ -5,14 +5,38 @@ export const APP_TIMEZONE = "Asia/Kathmandu";
 export const CURRENCIES = ["NPR", "INR"] as const;
 export type Currency = (typeof CURRENCIES)[number];
 
-export const TRANSACTION_STATUSES = ["pending", "completed", "cancelled"] as const;
+export const TRANSACTION_STATUSES = [
+  "pending",
+  "partially_paid",
+  "completed",
+  "cancelled",
+  "refunded",
+] as const;
 export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number];
 
 export const TRANSACTION_STATUS_LABELS: Record<TransactionStatus, string> = {
   pending: "Pending",
+  partially_paid: "Partially Paid",
   completed: "Completed",
   cancelled: "Cancelled",
+  refunded: "Refunded",
 };
+
+export const COMMISSION_METHODS = ["batta", "percentage"] as const;
+export type CommissionMethod = (typeof COMMISSION_METHODS)[number];
+
+export const COMMISSION_METHOD_LABELS: Record<CommissionMethod, string> = {
+  batta: "Customer rate with batta",
+  percentage: "Percentage commission deduction",
+};
+
+export const COMMISSION_METHOD_SHORT_LABELS: Record<CommissionMethod, string> = {
+  batta: "Batta (rate spread)",
+  percentage: "Percentage deduction",
+};
+
+export const DEFAULT_COMMISSION_METHOD: CommissionMethod = "batta";
+export const DEFAULT_COMMISSION_PERCENT = "2";
 
 export const PAYMENT_METHODS = [
   "Cash",
@@ -26,11 +50,14 @@ export const PAYMENT_METHODS = [
 
 export const EXPENSE_CATEGORIES = [
   "Rent",
+  "Salary",
   "Staff",
-  "Transport",
   "Internet",
+  "Transport",
   "Office",
+  "Office Supplies",
   "Utilities",
+  "Bank Charges",
   "Marketing",
   "Other",
 ] as const;

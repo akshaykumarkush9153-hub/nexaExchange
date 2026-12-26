@@ -1,0 +1,10 @@
+.env*
+data/
+logs/
+tools/
+vendor/
+compose.yaml
+Caddyfile
+*.db
+*.db-wal
+*.db-shm

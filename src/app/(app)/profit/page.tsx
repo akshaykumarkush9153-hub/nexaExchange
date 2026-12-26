@@ -26,7 +26,7 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
   const currentYear = Number(today.slice(0, 4));
   const currentMonth = Number(today.slice(5, 7));
 
-  const availableYears = getAvailableYears(user.id);
+  const availableYears = await getAvailableYears(user.id);
   const requestedYear = Number(params.year);
   const year = availableYears.includes(requestedYear) ? requestedYear : currentYear;
   const requestedMonth = Number(params.month);
@@ -37,10 +37,10 @@ export default async function ProfitPage({ searchParams }: { searchParams: Promi
         ? currentMonth
         : 1;
 
-  const months = getYearMonths(user.id, year);
-  const previousYearMonths = getYearMonths(user.id, year - 1);
-  const detail = getMonthDetail(user.id, year, month);
-  const snapshot = getProfitSnapshot(user.id);
+  const months = await getYearMonths(user.id, year);
+  const previousYearMonths = await getYearMonths(user.id, year - 1);
+  const detail = await getMonthDetail(user.id, year, month);
+  const snapshot = await getProfitSnapshot(user.id);
   const precision = settings.currency_precision;
 
   const yearTotals = months.reduce(

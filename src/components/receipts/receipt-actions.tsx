@@ -13,13 +13,17 @@ export interface ReceiptActionData {
   dateTime: string;
   customerName: string;
   customerPhone: string;
-  npr: string;
-  rate: string;
-  customerRate: string;
-  gross: string;
+  pairLabel: string;
+  fromLabel: string;
+  fromValue: string;
+  marketRateText: string;
+  grossLabel: string;
+  grossValue: string;
+  customerRateText: string;
   commissionLabel: string;
-  commission: string;
-  paid: string;
+  commissionValue: string;
+  finalLabel: string;
+  finalValue: string;
   statusLabel: string;
   paymentMethod: string;
   businessName: string;
@@ -27,6 +31,7 @@ export interface ReceiptActionData {
   address: string;
   footer: string;
   whatsappPhone: string;
+  logoDataUrl?: string;
 }
 
 export function ReceiptActions({ data }: { data: ReceiptActionData }) {
@@ -38,12 +43,12 @@ export function ReceiptActions({ data }: { data: ReceiptActionData }) {
     `Receipt: ${data.receiptNo}`,
     `Date: ${data.dateTime}`,
     data.customerName ? `Customer: ${data.customerName}` : null,
-    `NPR received: ${data.npr}`,
-    `Market rate: ${data.rate} NPR per INR`,
-    `Customer rate: ${data.customerRate} NPR per INR`,
-    `Gross INR: ₹${data.gross}`,
-    `${data.commissionLabel}: ₹${data.commission}`,
-    `Final INR paid: ₹${data.paid}`,
+    `${data.fromLabel}: ${data.fromValue}`,
+    `Market rate: ${data.marketRateText}`,
+    `${data.grossLabel}: ${data.grossValue}`,
+    `Customer rate: ${data.customerRateText}`,
+    `${data.commissionLabel}: ${data.commissionValue}`,
+    `${data.finalLabel}: ${data.finalValue}`,
     `Status: ${data.statusLabel}`,
     "",
     data.footer,
@@ -67,21 +72,39 @@ export function ReceiptActions({ data }: { data: ReceiptActionData }) {
 
       doc.setFillColor(5, 46, 36);
       doc.rect(0, 0, width, 78, "F");
+      let headerLeft = 30;
+      if (data.logoDataUrl) {
+        try {
+          const format = data.logoDataUrl.startsWith("data:image/jpeg") || data.logoDataUrl.startsWith("data:image/jpg")
+            ? "JPEG"
+            : data.logoDataUrl.startsWith("data:image/png")
+              ? "PNG"
+              : null;
+          if (format) {
+            doc.setFillColor(255, 255, 255);
+            doc.roundedRect(26, 16, 40, 40, 6, 6, "F");
+            doc.addImage(data.logoDataUrl, format, 28, 18, 36, 36);
+            headerLeft = 76;
+          }
+        } catch {
+          // unsupported logo format in PDF — keep text header
+        }
+      }
       doc.setTextColor(255, 255, 255);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(15);
-      doc.text("NexaExchange", 30, 30);
+      doc.text("NexaExchange", headerLeft, 30);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(160, 225, 198);
-      doc.text(data.businessName, 30, 45);
+      doc.text(data.businessName, headerLeft, 45);
       const contactLine = [data.contact, data.address].filter(Boolean).join(" · ");
       if (contactLine) {
         const lines = doc.splitTextToSize(contactLine, 165);
         doc.text(lines, width - 30, 30, { align: "right" });
       }
       doc.setFontSize(6.8);
-      doc.text("NPR → INR exchange receipt", width - 30, 54, { align: "right" });
+      doc.text(`${data.pairLabel} exchange receipt`, width - 30, 54, { align: "right" });
 
       doc.setTextColor(12, 31, 23);
       doc.setFont("helvetica", "bold");
@@ -113,12 +136,12 @@ export function ReceiptActions({ data }: { data: ReceiptActionData }) {
       doc.text(`Payment: ${data.paymentMethod}`, width - 42, 190, { align: "right" });
 
       let y = 222;
-      const rows: Array<[string, string, boolean?]> = [
-        ["NPR received", data.npr],
-        ["Market rate", `${data.rate} NPR per INR`],
-        ["Gross INR", data.gross],
-        ["Customer rate", `${data.customerRate} NPR per INR`],
-        [data.commissionLabel, `- ${data.commission}`],
+      const rows: Array<[string, string]> = [
+        [data.fromLabel, data.fromValue],
+        ["Market rate", data.marketRateText],
+        [data.grossLabel, data.grossValue],
+        ["Customer rate", data.customerRateText],
+        [data.commissionLabel, data.commissionValue],
       ];
       doc.setFontSize(8.5);
       for (const [label, value] of rows) {
@@ -138,9 +161,9 @@ export function ReceiptActions({ data }: { data: ReceiptActionData }) {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9.5);
       doc.setTextColor(6, 95, 70);
-      doc.text("FINAL INR PAID", 30, y + 14);
+      doc.text(data.finalLabel.toUpperCase(), 30, y + 14);
       doc.setFontSize(12);
-      doc.text(data.paid, width - 30, y + 15, { align: "right" });
+      doc.text(data.finalValue, width - 30, y + 15, { align: "right" });
       y += 52;
 
       doc.setFont("helvetica", "normal");

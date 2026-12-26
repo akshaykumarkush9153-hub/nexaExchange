@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Db } from "./db";
 import bcrypt from "bcryptjs";
 import Decimal from "decimal.js";
 import {
@@ -39,7 +39,7 @@ function mulberry32(seed: number) {
   };
 }
 
-export function seedDemoData(db: DatabaseSync): void {
+export async function seedDemoData(db: Db): Promise<void> {
   const rnd = mulberry32(0x4e455841);
   const randInt = (min: number, max: number) => min + Math.floor(rnd() * (max - min + 1));
   const pick = <T>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)];
@@ -54,13 +54,12 @@ export function seedDemoData(db: DatabaseSync): void {
 
   const battaChoices = ["0.01", "0.0125", "0.015", "0.015", "0.02", "0.02", "0.025"] as const;
 
-  db.exec("BEGIN IMMEDIATE");
   try {
     const insertUser = db.prepare(
       `INSERT INTO users (id, email, password_hash, name, recovery_hash, is_demo, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
     );
-    insertUser.run(
+    await insertUser.run(
       DEMO_USER_ID,
       DEMO_EMAIL,
       bcrypt.hashSync(DEMO_PASSWORD, 10),
@@ -70,13 +69,14 @@ export function seedDemoData(db: DatabaseSync): void {
       nowIso
     );
 
-    db.prepare(
+    const settingsInsert = db.prepare(
       `INSERT INTO business_settings (
         user_id, business_name, contact_number, address, logo_data_url, receipt_footer,
         default_rate, default_customer_rate, currency_precision, rounding_mode,
         opening_npr_minor, opening_inr_minor, default_payment_method, created_at, updated_at
       ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
+    );
+    await settingsInsert.run(
       DEMO_USER_ID,
       "Himalayan Exchange",
       "+977 1-4412345",
@@ -97,12 +97,13 @@ export function seedDemoData(db: DatabaseSync): void {
       `INSERT INTO customers (id, user_id, name, phone, notes, is_demo, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
     );
-    const customers = CUSTOMER_SEED.map((customer, index) => {
+    const customers: Array<{ id: string; name: string; phone: string; notes: string }> = [];
+    for (const [index, customer] of CUSTOMER_SEED.entries()) {
       const id = `cus_demo_${pad2(index + 1)}`;
       const createdAt = new Date(now.getTime() - (400 - index * 12) * 86_400_000).toISOString();
-      insertCustomer.run(id, DEMO_USER_ID, customer.name, customer.phone, customer.notes, createdAt, createdAt);
-      return { id, ...customer };
-    });
+      await insertCustomer.run(id, DEMO_USER_ID, customer.name, customer.phone, customer.notes, createdAt, createdAt);
+      customers.push({ id, ...customer });
+    }
 
     const insertTxn = db.prepare(
       `INSERT INTO transactions (
@@ -185,7 +186,7 @@ export function seedDemoData(db: DatabaseSync): void {
               ])
             : "";
 
-        insertTxn.run(
+        await insertTxn.run(
           txnId,
           DEMO_USER_ID,
           `demo-${txnCounter}`,
@@ -211,7 +212,7 @@ export function seedDemoData(db: DatabaseSync): void {
         );
 
         if (status === "completed") {
-          insertCash.run(
+          await insertCash.run(
             `cm_${txnId}_npr`,
             DEMO_USER_ID,
             "NPR",
@@ -226,7 +227,7 @@ export function seedDemoData(db: DatabaseSync): void {
             nowIso
           );
           if (actualPaid > 0) {
-            insertCash.run(
+            await insertCash.run(
               `cm_${txnId}_inr`,
               DEMO_USER_ID,
               "INR",
@@ -253,7 +254,7 @@ export function seedDemoData(db: DatabaseSync): void {
 
       const nprReceived = nprInByMonth.get(monthKey) ?? 0;
       if (nprReceived > 0) {
-        insertCash.run(
+        await insertCash.run(
           `cm_settle_npr_${monthKey}`,
           DEMO_USER_ID,
           "NPR",
@@ -270,7 +271,7 @@ export function seedDemoData(db: DatabaseSync): void {
       }
       const inrPaid = inrPaidByMonth.get(monthKey) ?? 0;
       if (inrPaid > 0) {
-        insertCash.run(
+        await insertCash.run(
           `cm_settle_inr_${monthKey}`,
           DEMO_USER_ID,
           "INR",
@@ -295,7 +296,7 @@ export function seedDemoData(db: DatabaseSync): void {
     );
 
     let expenseCounter = 0;
-    const addExpense = (
+    const addExpense = async (
       monthKey: string,
       category: string,
       rupees: number,
@@ -307,7 +308,7 @@ export function seedDemoData(db: DatabaseSync): void {
       if (dayKey > today) dayKey = today;
       const occurredAt = localInputToIso(`${dayKey}T10:15`);
       expenseCounter += 1;
-      insertExpense.run(
+      await insertExpense.run(
         `exp_demo_${pad4(expenseCounter)}`,
         DEMO_USER_ID,
         category,
@@ -332,19 +333,20 @@ export function seedDemoData(db: DatabaseSync): void {
         year: "numeric",
         timeZone: "UTC",
       });
-      addExpense(monthKey, "Rent", 30_000, "NPR", 2, `Shop rent — ${label}`);
-      addExpense(monthKey, "Staff", 33_000 + randInt(0, 4) * 1000, "NPR", 5, "Counter staff salary");
-      addExpense(monthKey, "Utilities", 3_500 + randInt(0, 3) * 500, "NPR", 8, "Electricity and water");
-      addExpense(monthKey, "Internet", 2_500, "NPR", 10, "Internet and phone");
-      addExpense(monthKey, "Transport", 1_500 + randInt(0, 3) * 500, "INR", 12, "Cash courier and travel");
-      if (back % 2 === 0) addExpense(monthKey, "Office", 500 + randInt(0, 10) * 100, "INR", 18, "Stationery and printing");
-      if (back % 3 === 0) addExpense(monthKey, "Marketing", 2_000, "NPR", 22, "Local advertising");
+      await addExpense(monthKey, "Rent", 30_000, "NPR", 2, `Shop rent — ${label}`);
+      await addExpense(monthKey, "Staff", 33_000 + randInt(0, 4) * 1000, "NPR", 5, "Counter staff salary");
+      await addExpense(monthKey, "Utilities", 3_500 + randInt(0, 3) * 500, "NPR", 8, "Electricity and water");
+      await addExpense(monthKey, "Internet", 2_500, "NPR", 10, "Internet and phone");
+      await addExpense(monthKey, "Transport", 1_500 + randInt(0, 3) * 500, "INR", 12, "Cash courier and travel");
+      if (back % 2 === 0) await addExpense(monthKey, "Office", 500 + randInt(0, 10) * 100, "INR", 18, "Stationery and printing");
+      if (back % 3 === 0) await addExpense(monthKey, "Marketing", 2_000, "NPR", 22, "Local advertising");
     }
 
-    db.prepare(
+    const auditInsert = db.prepare(
       `INSERT INTO audit_logs (id, user_id, entity_type, entity_id, action, details, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run(
+    );
+    await auditInsert.run(
       `audit_seed_${Date.now().toString(36)}`,
       DEMO_USER_ID,
       "system",
@@ -354,9 +356,7 @@ export function seedDemoData(db: DatabaseSync): void {
       nowIso
     );
 
-    db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
     throw error;
   }
 }

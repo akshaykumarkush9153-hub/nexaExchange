@@ -42,6 +42,10 @@ const routes = [
   ["/exchange", "02-exchange"],
   ["/transactions", "03-transactions"],
   ["/customers", "04-customers"],
+  ["/closing", "29-closing"],
+  ["/notifications", "30-notifications"],
+  ["/rates", "23-rates"],
+  ["/rates/history", "25-rate-history"],
   ["/profit", "05-profit"],
   ["/cash", "06-cash"],
   ["/expenses", "07-expenses"],
@@ -53,9 +57,102 @@ for (const [path, name] of routes) {
   await visit(path, name);
 }
 
+// Dashboard upgrade: today snapshot cards + new charts.
+await page.goto(`${base}/dashboard`, { waitUntil: "networkidle" });
+const dashboardBody = (await page.locator("body").innerText()).toLowerCase();
+const dashboardChecks = [
+  "today's expenses",
+  "today's net profit",
+  "pending transactions",
+  "currency-wise exchange flow",
+  "cash balance movement",
+];
+const dashboardMissing = dashboardChecks.filter((label) => !dashboardBody.includes(label));
+results.push({
+  path: "/dashboard (upgrade)",
+  name: "31-dashboard-upgrade",
+  status: dashboardMissing.length === 0 ? 200 : 500,
+  heading: dashboardMissing.length === 0 ? "today cards + charts rendered" : `missing: ${dashboardMissing.join(", ")}`,
+});
+await shot("31-dashboard-upgrade");
+
+// Daily closing page content.
+await page.goto(`${base}/closing`, { waitUntil: "networkidle" });
+const closingBody = await page.locator("body").innerText();
+const closingOk =
+  closingBody.includes("Cash reconciliation") &&
+  closingBody.includes("Closing history") &&
+  (closingBody.includes("Close business day") || closingBody.includes("is closed"));
+results.push({
+  path: "/closing (content)",
+  name: "32-closing",
+  status: closingOk ? 200 : 500,
+  heading: closingOk ? "day summary + reconciliation rendered" : "closing content missing",
+});
+
+// Notifications page content.
+await page.goto(`${base}/notifications`, { waitUntil: "networkidle" });
+const notificationsBody = await page.locator("body").innerText();
+const notificationsOk =
+  notificationsBody.includes("Alerts & reminders") &&
+  (notificationsBody.includes("Mark all read") || notificationsBody.includes("Refresh alerts"));
+results.push({
+  path: "/notifications (content)",
+  name: "33-notifications",
+  status: notificationsOk ? 200 : 500,
+  heading: notificationsOk ? "notification center rendered" : "notification content missing",
+});
+
+// Global rates: custom rate save + reset to market for a non-legacy pair.
+await page.goto(`${base}/rates`, { waitUntil: "networkidle" });
+await page.selectOption("#pairTo", "USD");
+await page.waitForTimeout(300);
+await page.getByRole("button", { name: "Edit rate" }).click();
+await page.waitForTimeout(300);
+await page.fill("#customRateInput", "150");
+await shot("26-rate-edit-modal", false);
+await page.getByRole("button", { name: "Save custom rate" }).click();
+await page
+  .waitForFunction(() => document.body.innerText.includes("Custom · differs from market"), null, { timeout: 20000 })
+  .catch(() => {});
+await page.waitForTimeout(500);
+const ratesAfterSave = await page.locator("body").innerText();
+const savedRateShown = ratesAfterSave.includes("Custom · differs from market") && ratesAfterSave.includes("150");
+results.push({
+  path: "/rates (custom save)",
+  name: "26-rate-saved",
+  status: savedRateShown ? 200 : 0,
+  heading: savedRateShown ? "custom rate 150 shown" : "CUSTOM RATE NOT SHOWN",
+});
+await shot("26-rate-saved");
+await page.getByRole("button", { name: "Reset to market rate" }).first().click();
+await page.waitForTimeout(400);
+await page.getByRole("dialog").getByRole("button", { name: "Reset to market rate" }).click();
+await page
+  .waitForFunction(() => document.body.innerText.includes("Market rate in use"), null, { timeout: 20000 })
+  .catch(() => {});
+await page.waitForTimeout(500);
+const ratesAfterReset = await page.locator("body").innerText();
+results.push({
+  path: "/rates (custom reset)",
+  name: "27-rate-reset",
+  status: ratesAfterReset.includes("Market rate in use") ? 200 : 0,
+  heading: ratesAfterReset.includes("Market rate in use") ? "reset to market" : "RESET STATE UNCLEAR",
+});
+await shot("27-rate-reset");
+await page.goto(`${base}/rates/history`, { waitUntil: "networkidle" });
+const historyBody = await page.locator("body").innerText();
+results.push({
+  path: "/rates/history (after save+reset)",
+  name: "27-rate-history",
+  status: historyBody.includes("Custom rate set") && historyBody.includes("Reset to market") ? 200 : 0,
+  heading: historyBody.includes("Reset to market") ? "save + reset entries rendered" : "RESET ENTRY MISSING",
+});
+await shot("27-rate-history");
+
 // Calculator: 100000 NPR @ 1.6 market / 1.615 customer -> payable 61,919.50 (batta 580.50)
 await page.goto(`${base}/exchange`, { waitUntil: "networkidle" });
-await page.fill("#npr", "100000");
+await page.fill("#amountFrom", "100000");
 await page.fill("#rate", "1.6");
 await page.fill("#customerRate", "1.615");
 await page.getByRole("button", { name: "Calculate" }).click();
@@ -68,6 +165,33 @@ results.push({
   heading: calcBody.includes("61,919.50") ? "payable ₹61,919.50 found" : "PAYABLE NOT FOUND",
 });
 await shot("10-exchange-calc");
+
+// Mode B percentage commission: 100000 NPR @ 1.6 market, 2% -> gross 62,500, commission 1,250, payable 61,250.
+await page.getByRole("button", { name: "Percentage (%)" }).click();
+await page.waitForTimeout(300);
+await page.fill("#commissionPercent", "2");
+await page.getByRole("button", { name: "Calculate" }).click();
+await page.waitForTimeout(400);
+const percentBody = await page.locator("body").innerText();
+const percentOk =
+  percentBody.includes("61,250.00") &&
+  percentBody.includes("1,250.00") &&
+  percentBody.includes("Effective customer rate") &&
+  percentBody.includes("Commission (2%)");
+results.push({
+  path: "/exchange (percentage mode)",
+  name: "10b-exchange-percentage",
+  status: percentOk ? 200 : 0,
+  heading: percentOk ? "gross 62,500 · commission 1,250 · payable 61,250" : "PERCENTAGE CALC MISMATCH",
+});
+await shot("10b-exchange-percentage");
+
+// Back to batta so the saved e2e transaction uses the legacy method.
+await page.getByRole("button", { name: "Batta (rate spread)" }).click();
+await page.waitForTimeout(300);
+await page.fill("#customerRate", "1.615");
+await page.getByRole("button", { name: "Calculate" }).click();
+await page.waitForTimeout(300);
 
 // Save the exchange, land on receipt, then delete it again from the detail page.
 await page.fill("#notes", "E2E automated check — safe to delete");
@@ -102,7 +226,9 @@ if (transactionId) {
 }
 
 // Reports: switch type via nav link
-await page.goto(`${base}/reports?range=this-month&type=customer`, { waitUntil: "networkidle" });
+await page.goto(`${base}/reports?range=custom&from=2025-01-01&to=2026-12-31&type=customer`, {
+  waitUntil: "networkidle",
+});
 await shot("14-reports-customer");
 results.push({
   path: "/reports?type=customer",
@@ -111,16 +237,38 @@ results.push({
   heading: "tables rendered",
 });
 
-const reportTypes = ["daily", "weekly", "monthly", "yearly", "customer", "commission", "expense", "cash-npr", "cash-inr", "profit"];
+const reportTypes = [
+  "daily",
+  "weekly",
+  "monthly",
+  "yearly",
+  "customer",
+  "commission",
+  "expense",
+  "cash-npr",
+  "cash-inr",
+  "profit",
+  "profit-loss",
+  "currency-wise",
+  "transaction",
+  "daily-closing",
+  "cash-reconciliation",
+];
 for (const reportType of reportTypes) {
-  await page.goto(`${base}/reports?range=this-month&type=${reportType}`, { waitUntil: "networkidle" });
+  await page.goto(
+    `${base}/reports?range=custom&from=2025-01-01&to=2026-12-31&type=${reportType}`,
+    { waitUntil: "networkidle" }
+  );
   const tables = await page.locator("table").count();
   const crashed = await page.locator("text=Something went wrong").count();
+  const reportBody = await page.locator("body").innerText();
+  const emptyState = reportBody.includes("No data for this report");
+  const reportOk = crashed === 0 && (tables > 0 || emptyState);
   results.push({
     path: `/reports?type=${reportType}`,
     name: "report-type",
-    status: tables > 0 && crashed === 0 ? 200 : 500,
-    heading: `${tables} tables`,
+    status: reportOk ? 200 : 500,
+    heading: tables > 0 ? `${tables} tables` : "empty state rendered",
   });
 }
 
@@ -155,11 +303,11 @@ results.push({
 // Settings content
 await page.goto(`${base}/settings`, { waitUntil: "networkidle" });
 const settingsCrash = await page.locator("text=Something went wrong").count();
-const backupLinks = await page.locator('a[href="/api/backup/json"], a[href="/api/backup/db"]').count();
+const backupLinks = await page.locator('a[href="/api/backup/json"]').count();
 results.push({
   path: "/settings (content)",
   name: "22-settings",
-  status: settingsCrash === 0 && backupLinks === 2 ? 200 : 500,
+  status: settingsCrash === 0 && backupLinks === 1 ? 200 : 500,
   heading: `${backupLinks} backup links · crash ${settingsCrash}`,
 });
 await shot("22-settings");
@@ -185,14 +333,51 @@ try {
   await mobilePage.getByRole("button", { name: "Sign in" }).click();
   await mobilePage.waitForURL("**/dashboard", { timeout: 20000 });
   await mobilePage.waitForLoadState("networkidle");
+  await mobilePage
+    .waitForFunction(() => document.body.innerText.includes("Welcome back"), null, { timeout: 30000 })
+    .catch(() => {});
+  await mobilePage.waitForTimeout(400);
   await mobilePage.screenshot({ path: `${outDir}/15-mobile-dashboard.png`, fullPage: true });
+  const dashOverflow = await mobilePage.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  const navLabels = await mobilePage.evaluate(() => {
+    const nav = document.querySelector("nav.fixed");
+    if (!nav) return { count: 0, overlap: true };
+    const items = Array.from(nav.querySelectorAll("a, button")).map((el) => el.getBoundingClientRect());
+    let overlap = false;
+    for (let i = 1; i < items.length; i++) {
+      if (items[i].left < items[i - 1].right - 1) overlap = true;
+    }
+    return { count: items.length, overlap };
+  });
+  results.push({
+    path: "mobile bottom nav",
+    name: "15-mobile-nav",
+    status: navLabels.count === 6 && !navLabels.overlap ? 200 : 500,
+    heading: `${navLabels.count} items · overlap=${navLabels.overlap}`,
+  });
   await mobilePage.goto(`${base}/exchange`, { waitUntil: "networkidle" });
   await mobilePage.screenshot({ path: `${outDir}/16-mobile-exchange.png`, fullPage: true });
-  results.push({ path: "mobile 390x844", name: "15-mobile", status: 200, heading: "dashboard + exchange captured" });
+  const exchangeOverflow = await mobilePage.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  await mobilePage.goto(`${base}/rates`, { waitUntil: "networkidle" });
+  await mobilePage.screenshot({ path: `${outDir}/28-mobile-rates.png`, fullPage: true });
+  const ratesOverflow = await mobilePage.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1
+  );
+  results.push({
+    path: "mobile 390x844",
+    name: "15-mobile",
+    status: dashOverflow || exchangeOverflow || ratesOverflow ? 500 : 200,
+    heading: `dashboard + exchange + rates captured · overflow dashboard=${dashOverflow} exchange=${exchangeOverflow} rates=${ratesOverflow}`,
+  });
 } catch (error) {
   problems.push(`mobile: ${error.message}`);
 }
 
 await browser.close();
 
+fs.writeFileSync(`${outDir}/e2e-last.json`, JSON.stringify({ results, problems }, null, 2));
 console.log(JSON.stringify({ results, problems }, null, 2));

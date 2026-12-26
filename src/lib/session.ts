@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
@@ -17,21 +15,10 @@ function getSecret(): Uint8Array {
     cachedSecret = new TextEncoder().encode(fromEnv);
     return cachedSecret;
   }
-  const dataDir = path.join(process.cwd(), "data");
-  const secretFile = path.join(dataDir, ".auth-secret");
-  try {
-    const existing = fs.readFileSync(secretFile, "utf8").trim();
-    if (existing.length >= 32) {
-      cachedSecret = new TextEncoder().encode(existing);
-      return cachedSecret;
-    }
-  } catch {
-    // generate below
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET must be set to at least 32 characters in production.");
   }
-  const generated = randomBytes(48).toString("hex");
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
-  cachedSecret = new TextEncoder().encode(generated);
+  cachedSecret = randomBytes(48);
   return cachedSecret;
 }
 
@@ -75,7 +62,7 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   if (!token) return null;
   const userId = await verifySessionToken(token);
   if (!userId) return null;
-  const row = getDb().prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow | undefined;
+  const row = await getDb().prepare("SELECT * FROM users WHERE id = ?").get<UserRow>(userId);
   if (!row) return null;
   return { id: row.id, email: row.email, name: row.name, isDemo: row.is_demo === 1 };
 });

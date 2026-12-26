@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import type { Currency, RoundingMode } from "./constants";
+import type { RoundingMode } from "./constants";
 
 Decimal.set({ precision: 40 });
 
@@ -66,6 +66,19 @@ export function parseRate(raw: string, label = "exchange rate"): ParseResult<str
   return { ok: true, value: rate.toFixed() };
 }
 
+/** Rate parser for any global currency pair (values can be very small or very large). */
+export function parseGenericRate(raw: string, label = "exchange rate"): ParseResult<string> {
+  const cleaned = cleanNumeric(raw);
+  const title = label.charAt(0).toUpperCase() + label.slice(1);
+  if (!cleaned) return { ok: false, error: `Enter the ${label}.` };
+  if (!/^\d{1,9}(\.\d{1,10})?$/.test(cleaned)) {
+    return { ok: false, error: `${title} must be a positive decimal number.` };
+  }
+  const rate = new Decimal(cleaned);
+  if (rate.lte(0)) return { ok: false, error: `${title} must be greater than zero.` };
+  return { ok: true, value: rate.toFixed() };
+}
+
 export function parsePositiveInt(raw: string): ParseResult<number> {
   const cleaned = cleanNumeric(raw);
   if (!/^\d{1,4}$/.test(cleaned)) return { ok: false, error: "Enter a whole number." };
@@ -74,7 +87,7 @@ export function parsePositiveInt(raw: string): ParseResult<number> {
 
 export function formatMinorValue(
   minor: number,
-  currency: Currency,
+  currency: string,
   precision: number,
   opts: { withSymbol?: boolean; signed?: boolean } = {}
 ): string {
@@ -87,7 +100,8 @@ export function formatMinorValue(
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  const symbol = currency === "INR" ? "₹" : "NPR";
+  const code = currency.toUpperCase();
+  const symbol = code === "INR" ? "₹" : code === "NPR" ? "NPR " : `${code} `;
   const sign = negative ? "-" : signed && value.gt(0) ? "+" : "";
-  return withSymbol ? `${sign}${symbol}${currency === "INR" ? "" : " "}${formatted}` : `${sign}${formatted}`;
+  return withSymbol ? `${sign}${symbol}${formatted}` : `${sign}${formatted}`;
 }
